@@ -11,11 +11,13 @@ def main() -> None:
     client = ngh2.Connection(ngh2.Role.CLIENT)
     server = ngh2.Connection(ngh2.Role.SERVER)
 
+    # --8<-- [start:settings]
     # RFC 9218 use starts with both endpoints declaring that the deprecated
     # RFC 7540 dependency-tree signal is not in use.
     settings = {ngh2.Setting.NO_RFC7540_PRIORITIES: 1}
     client.initiate_connection(settings)
     server.initiate_connection(settings)
+    # --8<-- [end:settings]
     for source, destination in (
         (client, server),
         (server, client),
@@ -38,6 +40,7 @@ def main() -> None:
     transfer(client, server)
     server.events()
 
+    # --8<-- [start:update]
     # A client can reprioritize a response after opening its request stream.
     if not client.send_priority_update(stream_id, b"u=1, i"):
         raise RuntimeError("the server did not enable extensible priority")
@@ -51,7 +54,9 @@ def main() -> None:
         f"server received priority update {update.field_value!r} "
         f"for stream {update.prioritized_stream_id}"
     )
+    # --8<-- [end:update]
 
+    # --8<-- [start:applied]
     # The protocol engine has already parsed and applied the client's signal.
     applied = server.get_stream_priority(stream_id)
     if applied is None:
@@ -60,6 +65,7 @@ def main() -> None:
         f"server scheduling priority: urgency={applied.urgency} "
         f"incremental={applied.incremental}"
     )
+    # --8<-- [end:applied]
 
 
 if __name__ == "__main__":

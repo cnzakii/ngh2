@@ -28,6 +28,7 @@ def main() -> None:
     server = ngh2.Connection(ngh2.Role.SERVER)
     handshake(client, server)
 
+    # --8<-- [start:upload]
     # A request without end_stream=True keeps its local direction open for
     # body bytes and optional trailers.
     upload_id = client.send_request(
@@ -43,7 +44,9 @@ def main() -> None:
     # Trailers end the request direction after all queued body bytes.
     client.send_trailers(upload_id, [(b"digest", b"sha-256=:demo:")])
     transfer(client, server)
+    # --8<-- [end:upload]
 
+    # --8<-- [start:server]
     request_body = bytearray()
     request_trailer = b""
     for event in server.events():
@@ -55,7 +58,9 @@ def main() -> None:
         f"server received {bytes(request_body)!r} "
         f"with digest {request_trailer.decode()}"
     )
+    # --8<-- [end:server]
 
+    # --8<-- [start:response]
     # Informational responses precede the one final response. Response trailers
     # then end the server's sending direction.
     server.send_informational_response(upload_id, [(b":status", b"103")])
@@ -63,7 +68,9 @@ def main() -> None:
     server.send_data(upload_id, b"stored")
     server.send_trailers(upload_id, [(b"result", b"accepted")])
     transfer(server, client)
+    # --8<-- [end:response]
 
+    # --8<-- [start:client]
     response_body = bytearray()
     response_result: str | None = None
     for event in client.events():
@@ -88,7 +95,9 @@ def main() -> None:
                 f"client received {bytes(response_body)!r} "
                 f"with result {response_result}"
             )
+    # --8<-- [end:client]
 
+    # --8<-- [start:cancel]
     # end_stream() is the explicit form for ending an open body without adding
     # bytes or trailers. A peer can instead cancel the stream with RST_STREAM.
     cancelled_id = client.send_request(
@@ -108,6 +117,7 @@ def main() -> None:
         event for event in client.events() if isinstance(event, ngh2.StreamReset)
     )
     print(f"client observed CANCEL on stream {reset.stream_id}")
+    # --8<-- [end:cancel]
 
 
 if __name__ == "__main__":

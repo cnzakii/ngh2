@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Monthly, to catch new runner images, Python releases and upstream changes.
+  schedule:
+    - cron: "0 6 1 * *"
 
 permissions:
   contents: read
@@ -18,47 +21,8 @@ env:
   TY_OUTPUT_FORMAT: github
 
 jobs:
-  changes:
-    name: Classify changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      code: ${{ steps.paths.outputs.code }}
-      docs: ${{ steps.paths.outputs.docs }}
-      python: ${{ steps.python.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Classify affected checks
-        id: paths
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          sh .github/scripts/classify-changes.sh --self-test
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            sh .github/scripts/classify-changes.sh --all >> "$GITHUB_OUTPUT"
-          elif [[ -z "$BASE_SHA" ]] ||
-            [[ "$BASE_SHA" = 0000000000000000000000000000000000000000 ]]
-          then
-            sh .github/scripts/classify-changes.sh --all >> "$GITHUB_OUTPUT"
-          else
-            git diff --name-only "$BASE_SHA...$GITHUB_SHA" |
-              sh .github/scripts/classify-changes.sh >> "$GITHUB_OUTPUT"
-          fi
-      # .python-version is the single source of the development interpreter.
-      - name: Read the development Python version
-        id: python
-        run: |
-          version="$(cat .python-version)"
-          grep -Eq '^3\.[0-9]+$' <<< "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
   lint:
     name: Lint and static analysis
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -69,33 +33,10 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: uv sync --locked
       - run: uv run --locked pre-commit run --all-files
-      - name: Keep Read the Docs on the development Python version
-        run: |
-          grep -Fqx "    python: \"$(cat .python-version)\"" .readthedocs.yaml
-      - name: Validate benchmark workloads
-        run: >-
-          uv run --locked python -c
-          "from benchmarks.compare_h2 import check_workloads; check_workloads()"
 
-  docs:
-    name: Documentation
-    needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          submodules: true
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - run: uv run --locked --no-dev --group docs python docs/griffe_runtime_docstrings.py
-      - run: uv run --locked --no-dev --group docs zensical build --strict
-
-  python:
-    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+  test:
+    # Without a version, uv uses .python-version.
+    name: Python ${{ matrix.python-version || 'dev' }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -105,15 +46,10 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.14t", "3.15", "3.15t"]
         include:
           - os: ubuntu-24.04-arm
-            python-version: ${{ needs.changes.outputs.python }}
           - os: macos-26-intel
-            python-version: ${{ needs.changes.outputs.python }}
           - os: macos-26
-            python-version: ${{ needs.changes.outputs.python }}
           - os: windows-2025
-            python-version: ${{ needs.changes.outputs.python }}
           - os: windows-11-arm
-            python-version: ${{ needs.changes.outputs.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -123,12 +59,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked --no-dev --group test
-      - run: uv run --locked --no-dev --group test pytest -m "not h2spec"
+      - run: uv run --no-sync pytest -m "not h2spec"
 
-  python-musl:
-    name: Python ${{ needs.changes.outputs.python }} on musllinux ${{ matrix.arch }}
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+  # The musllinux wheels' platform, in Alpine.
+  musllinux:
+    name: Python dev on musllinux ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -148,21 +83,17 @@ jobs:
       # on arm64, so the tests run through docker run instead of a job
       # container.
       - name: Test in Alpine
-        env:
-          PYTHON_VERSION: ${{ needs.changes.outputs.python }}
         run: |
           docker run --rm --volume "$PWD:/work" --workdir /work \
             --env UV_PYTHON_DOWNLOADS=never \
-            "ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-alpine" sh -euxc '
+            "ghcr.io/astral-sh/uv:python$(cat .python-version)-alpine" sh -euxc '
               apk add --no-cache build-base cmake
               uv sync --locked --no-dev --group test
-              uv run --locked --no-dev --group test pytest -m "not h2spec"
+              uv run --no-sync pytest -m "not h2spec"
             '
 
   sanitizers:
     name: AddressSanitizer and UBSan
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -176,11 +107,20 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+      # uv-managed interpreters leave out _testcapi, which the allocation
+      # failure tests need; setup-python's builds include it.
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Build the instrumented extension
         run: >-
           uv --no-cache sync --locked --no-dev --group test
           --reinstall-package ngh2 --config-setting install.strip=false
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+      - run: .venv/bin/python -c "import _testcapi"
       - name: Run tests under the sanitizers
         env:
           # CPython leaks at exit by design; pymalloc would hide object overruns.
@@ -194,8 +134,6 @@ jobs:
 
   h2spec:
     name: h2spec conformance
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -215,12 +153,10 @@ jobs:
           mkdir "$RUNNER_TEMP/h2spec"
           tar -xzf "$RUNNER_TEMP/h2spec.tar.gz" -C "$RUNNER_TEMP/h2spec"
           echo "$RUNNER_TEMP/h2spec" >> "$GITHUB_PATH"
-      - run: uv run --locked --no-dev --group test pytest -m h2spec
+      - run: uv run --no-sync pytest -m h2spec
 
   package:
     name: Source distribution
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -244,8 +180,6 @@ jobs:
 
   coverage:
     name: Coverage
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Codecov uses OIDC, so no long-lived upload token is stored.
@@ -259,11 +193,20 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+      # uv-managed interpreters leave out _testcapi, which the allocation
+      # failure tests need; setup-python's builds include it.
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Build the traced extension
         run: >-
           uv --no-cache sync --locked --no-dev --group test --group coverage
           --reinstall-package ngh2
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+      - run: uv run --no-sync python -c "import _testcapi"
       - name: Expose generated C sources to the Cython coverage plugin
         run: |
           ln -s "$(find "$GITHUB_WORKSPACE/build" -name _core.c -print -quit)" src/ngh2/_core.c
@@ -301,26 +244,14 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs:
-      - changes
-      - lint
-      - docs
-      - python
-      - python-musl
-      - sanitizers
-      - h2spec
-      - package
-      - coverage
+    needs: [lint, test, musllinux, sanitizers, h2spec, package, coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require successful affected checks
+      - name: Require every check to pass
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) exit 1 ;;
-            esac
+            test "$result" = success
           done

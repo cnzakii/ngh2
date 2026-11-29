@@ -5,6 +5,9 @@ updates:
     versioning-strategy: lockfile-only
     schedule:
       interval: monthly
+    # A release must be a week old, so a compromised one is likely pulled first.
+    cooldown:
+      default-days: 7
     # One monthly PR for development tools; security updates stay separate.
     groups:
       development:
@@ -14,6 +17,12 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    # A release must be a week old, so a compromised one is likely pulled first.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
+
+  # Submodules are left out: Dependabot would follow upstream main, and the
+  # vendored library is pinned to a release tag.

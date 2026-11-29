@@ -19,30 +19,28 @@ uv sync --locked
 
 ## Follow the learning path
 
-| Order | Example or guide | What you will learn |
-| ---: | --- | --- |
-| 1 | [`first_round_trip.py`](python/first_round_trip.py) · [tutorial](../docs/site/learn/first-exchange.md) | one complete request and response across an in-memory connection |
-| 2 | [Protocol model](../docs/site/learn/protocol-model.md) | how connections, streams, messages, frames, and events fit together |
-| 3 | [`multiplexed_round_trip.py`](python/multiplexed_round_trip.py) · [tutorial](../docs/site/learn/multiplexing.md) | route out-of-order responses by stream ID and complete them on `StreamClosed` |
-| 4 | [`message_lifecycle.py`](python/message_lifecycle.py) · [tutorial](../docs/site/learn/message-lifecycle.md) | bodies, informational responses, trailers, explicit end-of-stream, and cancellation |
-| 5 | [`asyncio_client.py`](python/asyncio_client.py) · [guide](../docs/site/guides/transport.md) | negotiate TLS ALPN and preserve the read-event-write-event driver cycle |
-| 6 | [`asyncio_server.py`](python/asyncio_server.py) · [guide](../docs/site/guides/server.md) | accept TLS connections, isolate connection ownership, and respond after each request ends |
-| 7 | [`manual_flow_control.py`](python/manual_flow_control.py) · [guide](../docs/site/guides/flow-control.md) | keep outbound body chunks bounded and release receive capacity only after consumption |
-| 8 | [Event handling](../docs/site/guides/events.md) | what every event means and the action that normally follows it |
-| 9 | [`graceful_shutdown.py`](python/graceful_shutdown.py) · [guide](../docs/site/guides/errors-and-shutdown.md) | two-stage GOAWAY while an accepted stream finishes |
+| Order | Example | Page | What you will learn |
+| ---: | --- | --- | --- |
+| 1 | [`first_round_trip.py`](python/first_round_trip.py) | [Your first exchange](../docs/en/learn/first-exchange.md) | one complete request and response across an in-memory connection |
+| 2 | [`multiplexed_round_trip.py`](python/multiplexed_round_trip.py) | [The protocol model](../docs/en/learn/protocol-model.md) | streams on one connection, routing events by stream ID, and what your program owns |
+| 3 | [`message_lifecycle.py`](python/message_lifecycle.py) | [A complete message](../docs/en/learn/message-lifecycle.md) | bodies, informational responses, trailers, explicit end-of-stream, and cancellation |
+| 4 | [`asyncio_client.py`](python/asyncio_client.py) | [Drive an asyncio client](../docs/en/guides/client.md) | negotiate TLS ALPN and keep the read-event-write-event driver cycle |
+| 5 | [`asyncio_server.py`](python/asyncio_server.py) | [Serve with asyncio](../docs/en/guides/server.md) | accept TLS connections, isolate connection ownership, and respond after each request ends |
+| 6 | [`manual_flow_control.py`](python/manual_flow_control.py) | [Flow control and backpressure](../docs/en/guides/flow-control.md) | keep outbound body chunks bounded and release receive capacity only after consumption |
+| 7 | [`graceful_shutdown.py`](python/graceful_shutdown.py) | [Errors and shutdown](../docs/en/guides/errors-and-shutdown.md) | two-stage GOAWAY while an accepted stream finishes |
 
-Continue with advanced features only when the application needs them:
+Continue with HTTP/2 features only when the application needs them:
 
-| Example | What you will learn |
-| --- | --- |
-| [`connection_controls.py`](python/connection_controls.py) | SETTINGS, PING, byte-limited output, connection state, windows, and setting snapshots |
-| [`server_push.py`](python/server_push.py) | accepted push, promised stream mapping, and stream-scoped failure when push is disabled |
-| [`priorities.py`](python/priorities.py) | RFC 9218 negotiation, PRIORITY_UPDATE, and applied server scheduling state |
-| [`h2c_and_connect.py`](python/h2c_and_connect.py) | HTTP/1.1 h2c Upgrade and separately negotiated extended CONNECT |
-| [`alternative_services.py`](python/alternative_services.py) | ALTSVC and ORIGIN events without confusing advertisements with trust |
+| Example | Page | What you will learn |
+| --- | --- | --- |
+| [`connection_controls.py`](python/connection_controls.py) | [SETTINGS, PING and state](../docs/en/features/settings-and-ping.md) | SETTINGS, PING, byte-limited output, connection state, windows, and setting snapshots |
+| [`server_push.py`](python/server_push.py) | [Server push](../docs/en/features/server-push.md) | accepted push, promised stream mapping, and stream-scoped failure when push is disabled |
+| [`priorities.py`](python/priorities.py) | [Priorities](../docs/en/features/priorities.md) | RFC 9218 negotiation, PRIORITY_UPDATE, and applied server scheduling state |
+| [`h2c_and_connect.py`](python/h2c_and_connect.py) | [h2c and extended CONNECT](../docs/en/features/h2c-and-connect.md) | HTTP/1.1 h2c Upgrade and separately negotiated extended CONNECT |
+| [`alternative_services.py`](python/alternative_services.py) | [ALTSVC and ORIGIN](../docs/en/features/alternative-services.md) | ALTSVC and ORIGIN events without confusing advertisements with trust |
 
-The [Advanced HTTP/2 overview](../docs/site/advanced.md) links each example to
-its complete guide.
+The `# --8<--` comments mark the parts of a program that the pages show
+separately; they do not change what the program does.
 
 ## Run an example
 

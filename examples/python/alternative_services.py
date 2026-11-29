@@ -27,12 +27,15 @@ def main() -> None:
     server = ngh2.Connection(ngh2.Role.SERVER)
     handshake(client, server)
 
+    # --8<-- [start:altsvc]
     # ALTSVC carries the raw Alt-Svc field value. This connection-level form
     # names the origin whose alternative service is being advertised.
     server.send_alt_svc(
         b'h3=":443"; ma=3600',
         origin=b"https://example.test",
     )
+    # --8<-- [end:altsvc]
+    # --8<-- [start:origins]
     # ORIGIN is input to the transport owner's authenticated coalescing policy.
     server.send_origins(
         [
@@ -40,6 +43,7 @@ def main() -> None:
             b"https://cdn.example.test",
         ]
     )
+    # --8<-- [end:origins]
     transfer(server, client)
 
     for event in client.events():

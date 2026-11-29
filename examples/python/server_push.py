@@ -44,6 +44,7 @@ def main() -> None:
     handshake(client, server)
     parent_id = request(client, server, b"/")
 
+    # --8<-- [start:promise]
     # A push promise describes the request the server predicts. The returned
     # even stream ID carries the pushed response.
     pushed_id = server.send_push_promise(
@@ -58,10 +59,12 @@ def main() -> None:
     server.send_response(pushed_id, [(b":status", b"200")])
     server.send_data(pushed_id, b"body {}", end_stream=True)
     server.send_response(parent_id, [(b":status", b"204")], end_stream=True)
+    # --8<-- [end:promise]
     transfer(server, client)
 
     pushed_path = b""
     pushed_body = bytearray()
+    # --8<-- [start:receive]
     for event in client.events():
         if isinstance(event, ngh2.PushedStreamReceived):
             pushed_path = dict(event.headers)[b":path"]
@@ -79,7 +82,9 @@ def main() -> None:
                     f"push {pushed_id} closed with error {event.error_code}"
                 )
             print(f"pushed response body: {bytes(pushed_body)!r}")
+    # --8<-- [end:receive]
 
+    # --8<-- [start:disabled]
     # Clients can disable future push. If a queued promise later becomes
     # invalid, its reserved stream closes with the local reason attached.
     client.update_settings({ngh2.Setting.ENABLE_PUSH: 0})
@@ -104,6 +109,7 @@ def main() -> None:
         if isinstance(event, ngh2.StreamClosed) and event.stream_id == ignored_id
     )
     print(f"disabled push reported as {type(closed.local_error).__name__}")
+    # --8<-- [end:disabled]
 
 
 if __name__ == "__main__":

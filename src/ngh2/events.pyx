@@ -19,8 +19,6 @@ cdef inline object _error_code(uint32_t value):
 
 
 cdef class Event:
-    """Base type for events produced during HTTP/2 protocol processing."""
-
     __match_args__ = ()
 
     def __repr__(self):
@@ -34,14 +32,6 @@ cdef class Event:
 
 
 cdef class RequestReceived(Event):
-    """A complete request header block was received.
-
-    Attributes:
-        stream_id: Stream carrying the request.
-        headers: Decoded request fields in wire order.
-        end_stream: Whether the peer ended its sending direction.
-    """
-
     __match_args__ = ("stream_id", "headers", "end_stream")
 
     cdef readonly int stream_id
@@ -55,14 +45,6 @@ cdef class RequestReceived(Event):
 
 
 cdef class ResponseReceived(Event):
-    """A complete final response header block was received.
-
-    Attributes:
-        stream_id: Stream carrying the response.
-        headers: Decoded response fields in wire order.
-        end_stream: Whether the peer ended its sending direction.
-    """
-
     __match_args__ = ("stream_id", "headers", "end_stream")
 
     cdef readonly int stream_id
@@ -76,13 +58,6 @@ cdef class ResponseReceived(Event):
 
 
 cdef class InformationalResponseReceived(Event):
-    """A 1xx response other than the forbidden 101 response was received.
-
-    Attributes:
-        stream_id: Stream carrying the response.
-        headers: Decoded informational response fields.
-    """
-
     __match_args__ = ("stream_id", "headers")
 
     cdef readonly int stream_id
@@ -94,13 +69,6 @@ cdef class InformationalResponseReceived(Event):
 
 
 cdef class TrailersReceived(Event):
-    """A trailing header block was received for a stream.
-
-    Attributes:
-        stream_id: Stream carrying the trailers.
-        headers: Decoded trailer fields.
-    """
-
     __match_args__ = ("stream_id", "headers")
 
     cdef readonly int stream_id
@@ -112,14 +80,6 @@ cdef class TrailersReceived(Event):
 
 
 cdef class PushedStreamReceived(Event):
-    """A server reserved a stream with a PUSH_PROMISE frame.
-
-    Attributes:
-        stream_id: Existing stream associated with the promise.
-        promised_stream_id: Newly reserved stream.
-        headers: Decoded promised request fields.
-    """
-
     __match_args__ = ("stream_id", "promised_stream_id", "headers")
 
     cdef readonly int stream_id
@@ -133,14 +93,6 @@ cdef class PushedStreamReceived(Event):
 
 
 cdef class DataReceived(Event):
-    """One complete DATA frame payload was received.
-
-    Attributes:
-        stream_id: Stream carrying the payload.
-        data: Application data, excluding frame padding.
-        end_stream: Whether the peer ended its sending direction.
-    """
-
     __match_args__ = (
         "stream_id",
         "data",
@@ -165,14 +117,6 @@ cdef class DataReceived(Event):
 
 
 cdef class StreamReset(Event):
-    """The peer sent RST_STREAM for a stream.
-
-    Attributes:
-        stream_id: Reset stream.
-        error_code: Wire error code supplied by the peer, as an ``ErrorCode``
-            member when known.
-    """
-
     __match_args__ = ("stream_id", "error_code")
 
     cdef readonly int stream_id
@@ -184,17 +128,6 @@ cdef class StreamReset(Event):
 
 
 cdef class StreamClosed(Event):
-    """The HTTP/2 state machine closed a stream.
-
-    Attributes:
-        stream_id: Closed stream.
-        error_code: State-machine closure reason, including zero for ordinary
-            completion.
-        local_error: Delayed local operation failure that caused closure, or
-            ``None`` when closure followed normal protocol progress or peer
-            action.
-    """
-
     __match_args__ = ("stream_id", "error_code", "local_error")
 
     cdef readonly int stream_id
@@ -208,13 +141,6 @@ cdef class StreamClosed(Event):
 
 
 cdef class SettingsReceived(Event):
-    """A non-acknowledgement SETTINGS frame was received.
-
-    Attributes:
-        settings: Received values keyed by ``Setting`` members, or by
-            integers for unknown identifiers.
-    """
-
     __match_args__ = ("settings",)
 
     cdef readonly object settings
@@ -226,16 +152,10 @@ cdef class SettingsReceived(Event):
 
 
 cdef class SettingsAcknowledged(Event):
-    """The peer acknowledged the oldest outstanding local SETTINGS frame."""
+    pass
 
 
 cdef class PingReceived(Event):
-    """A PING request was received; its acknowledgement is automatic.
-
-    Attributes:
-        opaque_data: Eight bytes supplied by the peer.
-    """
-
     __match_args__ = ("opaque_data",)
 
     cdef readonly object opaque_data
@@ -247,12 +167,6 @@ cdef class PingReceived(Event):
 
 
 cdef class PingAcknowledged(Event):
-    """The peer acknowledged a PING payload.
-
-    Attributes:
-        opaque_data: Eight bytes echoed by the peer.
-    """
-
     __match_args__ = ("opaque_data",)
 
     cdef readonly object opaque_data
@@ -264,13 +178,6 @@ cdef class PingAcknowledged(Event):
 
 
 cdef class WindowUpdated(Event):
-    """The peer increased a stream or connection send window.
-
-    Attributes:
-        stream_id: Updated stream, or zero for connection scope.
-        increment: Positive window increment from the frame.
-    """
-
     __match_args__ = ("stream_id", "increment")
 
     cdef readonly int stream_id
@@ -282,15 +189,6 @@ cdef class WindowUpdated(Event):
 
 
 cdef class GoAwayReceived(Event):
-    """The peer began or completed connection shutdown with GOAWAY.
-
-    Attributes:
-        last_stream_id: Last local stream the peer may have processed.
-        error_code: Wire shutdown reason, as an ``ErrorCode`` member when
-            known.
-        debug_data: Opaque diagnostics supplied by the peer.
-    """
-
     __match_args__ = ("last_stream_id", "error_code", "debug_data")
 
     cdef readonly int last_stream_id
@@ -306,17 +204,6 @@ cdef class GoAwayReceived(Event):
 
 
 cdef class ConnectionClosed(Event):
-    """The HTTP/2 state machine has finished connection processing.
-
-    When this event is produced by ``Connection.data_to_send()``, the caller
-    must write the bytes returned by that call before closing its transport.
-
-    Attributes:
-        error_code: Final HTTP/2 shutdown reason, as an ``ErrorCode``
-            member when known.
-        debug_data: Opaque diagnostics associated with that reason.
-    """
-
     __match_args__ = ("error_code", "debug_data")
 
     cdef readonly object error_code
@@ -330,14 +217,6 @@ cdef class ConnectionClosed(Event):
 
 
 cdef class AltSvcReceived(Event):
-    """An RFC 7838 alternative service advertisement was received.
-
-    Attributes:
-        stream_id: Associated stream, or zero for origin scope.
-        origin: Advertised origin for connection-level advertisements.
-        field_value: Raw Alt-Svc field value.
-    """
-
     __match_args__ = ("stream_id", "origin", "field_value")
 
     cdef readonly int stream_id
@@ -355,12 +234,6 @@ cdef class AltSvcReceived(Event):
 
 
 cdef class OriginReceived(Event):
-    """An RFC 8336 authoritative-origin advertisement was received.
-
-    Attributes:
-        origins: Origins for which the connection claims authority.
-    """
-
     __match_args__ = ("origins",)
 
     cdef readonly tuple origins
@@ -370,13 +243,6 @@ cdef class OriginReceived(Event):
 
 
 cdef class PriorityUpdateReceived(Event):
-    """An RFC 9218 priority field value was received for a stream.
-
-    Attributes:
-        prioritized_stream_id: Stream targeted by the update.
-        field_value: Raw Priority field value.
-    """
-
     __match_args__ = ("prioritized_stream_id", "field_value")
 
     cdef readonly int prioritized_stream_id

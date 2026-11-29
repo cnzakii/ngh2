@@ -5,7 +5,7 @@ when transport reads do not line up with frame boundaries.
 """
 
 import pytest
-from compare_h2 import SCENARIOS, Ngh2Exchange
+from compare import SCENARIOS, SETUP, Ngh2Pair, run_requests
 
 import ngh2
 
@@ -20,16 +20,19 @@ LARGE_BODY_REQUEST = (
 
 
 @pytest.mark.parametrize(
-    "scenario",
-    [scenario for _, _, scenario in SCENARIOS],
-    ids=[f"http2_{key}" for key, _, _ in SCENARIOS],
+    "scenario", SCENARIOS, ids=[scenario.name for scenario in SCENARIOS]
 )
-def test_exchange(benchmark, scenario):
-    workload = Ngh2Exchange(scenario)
-    # The first iteration fills the HPACK dynamic tables; later ones reuse them.
-    workload()
+def test_scenario(benchmark, scenario):
+    if scenario.workload is None:
+        benchmark(Ngh2Pair, SETUP)
+        return
+    pair = Ngh2Pair(scenario.workload)
+    # The first requests fill the HPACK dynamic tables; later ones reuse them.
+    run_requests(pair, scenario.in_flight, scenario.in_flight)
 
-    assert benchmark(workload) == scenario.expected()
+    benchmark(run_requests, pair, scenario.in_flight, scenario.in_flight)
+
+    assert pair.received[2] == pair.requests
 
 
 def test_large_body_socket_reads(benchmark):

@@ -15,6 +15,7 @@ def encode_authority(hostname: str, port: int | None) -> bytes:
     return authority.encode("ascii")
 
 
+# --8<-- [start:events]
 def process_response_events(
     connection: ngh2.Connection,
     stream_id: int,
@@ -50,6 +51,7 @@ def process_response_events(
                 f"the HTTP/2 connection closed with error {event.error_code}"
             )
     return status, complete
+    # --8<-- [end:events]
 
 
 async def get(url: str) -> tuple[int, bytes]:
@@ -58,6 +60,7 @@ async def get(url: str) -> tuple[int, bytes]:
     if target.scheme != "https" or not hostname:
         raise ValueError("URL must be an absolute https URL")
 
+    # --8<-- [start:tls]
     # TLS negotiates HTTP/2 before any application bytes reach ngh2. The
     # default context keeps certificate and hostname verification enabled.
     context = ssl.create_default_context()
@@ -76,8 +79,10 @@ async def get(url: str) -> tuple[int, bytes]:
         with suppress(ssl.SSLError):
             await writer.wait_closed()
         raise RuntimeError("the server did not negotiate HTTP/2 with ALPN")
+    # --8<-- [end:tls]
 
     try:
+        # --8<-- [start:request]
         # One coroutine owns the Connection and serializes every protocol action.
         connection = ngh2.Connection(ngh2.Role.CLIENT)
         # This client does not implement server-push policy or storage.
@@ -95,7 +100,9 @@ async def get(url: str) -> tuple[int, bytes]:
             ],
             end_stream=True,
         )
+        # --8<-- [end:request]
 
+        # --8<-- [start:loop]
         # Queueing a request does not touch the socket. data_to_send() returns
         # the preface, SETTINGS, and currently schedulable request bytes.
         outgoing = connection.data_to_send()
@@ -135,6 +142,7 @@ async def get(url: str) -> tuple[int, bytes]:
                 body,
             )
             complete = complete or sent_complete
+        # --8<-- [end:loop]
 
         if status is None:
             raise RuntimeError("the response ended without final headers")

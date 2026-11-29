@@ -10,6 +10,7 @@ def transfer(source: ngh2.Connection, destination: ngh2.Connection) -> None:
 def main() -> None:
     settings = {ngh2.Setting.MAX_CONCURRENT_STREAMS: 10}
 
+    # --8<-- [start:upgrade]
     # The HTTP/1.1 client base64url-encodes this binary payload for its
     # HTTP2-Settings header. ngh2 deliberately does not parse HTTP/1.1.
     payload = ngh2.pack_settings_payload(settings)
@@ -26,6 +27,7 @@ def main() -> None:
     transfer(server, client)
     client.events()
     server.events()
+    # --8<-- [end:upgrade]
 
     server.send_response(1, [(b":status", b"204")], end_stream=True)
     transfer(server, client)
@@ -40,7 +42,9 @@ def main() -> None:
     client = ngh2.Connection(ngh2.Role.CLIENT)
     server = ngh2.Connection(ngh2.Role.SERVER)
     client.initiate_connection()
+    # --8<-- [start:connect-setting]
     server.initiate_connection({ngh2.Setting.ENABLE_CONNECT_PROTOCOL: 1})
+    # --8<-- [end:connect-setting]
     for source, destination in (
         (client, server),
         (server, client),
@@ -51,6 +55,7 @@ def main() -> None:
     client.events()
     server.events()
 
+    # --8<-- [start:connect-request]
     if client.remote_settings[ngh2.Setting.ENABLE_CONNECT_PROTOCOL] != 1:
         raise RuntimeError("the server did not enable extended CONNECT")
     connect_id = client.send_request(
@@ -62,6 +67,7 @@ def main() -> None:
             (b":path", b"/chat"),
         ]
     )
+    # --8<-- [end:connect-request]
     transfer(client, server)
     request = next(
         event for event in server.events() if isinstance(event, ngh2.RequestReceived)

@@ -46,3 +46,6 @@ htmlcov/
 Thumbs.db
 [Dd]esktop.ini
 .directory
+
+# Translation configs that docs/build.py generates and removes
+/.zensical.*.toml
