@@ -40,6 +40,7 @@ def main() -> None:
     transfer(client, server)
     server.events()
 
+    # --8<-- [start:notice]
     # The first GOAWAY uses the largest stream ID. It stops new requests
     # without excluding a request that raced with the shutdown notice.
     server.send_shutdown_notice()
@@ -49,7 +50,9 @@ def main() -> None:
     )
     print(f"server stopped new streams after GOAWAY {notice.last_stream_id}")
     print(f"client can open another request: {client.can_send_request}")
+    # --8<-- [end:notice]
 
+    # --8<-- [start:goaway]
     # A real server waits at least one round-trip time before this final GOAWAY.
     # The final last_stream_id records the newest request that may be processed.
     server.send_goaway(last_stream_id=stream_id)
@@ -58,11 +61,14 @@ def main() -> None:
         event for event in client.events() if isinstance(event, ngh2.GoAwayReceived)
     )
     print(f"final GOAWAY covers streams through {final.last_stream_id}")
+    # --8<-- [end:goaway]
 
+    # --8<-- [start:finish]
     # GOAWAY does not cancel an accepted stream. The server can finish it
     # before the application closes its caller-owned transport.
     server.send_response(stream_id, [(b":status", b"204")], end_stream=True)
     transfer(server, client)
+    # --8<-- [end:finish]
     events = client.events()
     closed = next(
         event

@@ -5,13 +5,16 @@ on:
   pull_request:
   push:
     branches: [main]
+  # CodSpeed starts its backtests of earlier commits through manual runs.
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A pull request run supersedes its previous one; each main commit keeps its
+# own group so none of them loses its baseline.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:

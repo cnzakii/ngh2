@@ -36,14 +36,17 @@ def send_response(
     ]
     if status == b"405":
         response_headers.append((b"allow", b"GET, HEAD"))
+    # --8<-- [start:respond]
     # HEAD carries the same headers as GET but never sends the response body.
     if method == b"HEAD":
         connection.send_response(stream_id, response_headers, end_stream=True)
     else:
         connection.send_response(stream_id, response_headers)
         connection.send_data(stream_id, body, end_stream=True)
+    # --8<-- [end:respond]
 
 
+# --8<-- [start:events]
 def process_request_events(
     connection: ngh2.Connection,
     requests: dict[int, tuple[ngh2.Header, ...]],
@@ -84,6 +87,7 @@ def process_request_events(
             if headers is not None:
                 send_response(connection, stream_id, headers)
     return closed
+    # --8<-- [end:events]
 
 
 async def handle_connection(
@@ -98,6 +102,7 @@ async def handle_connection(
             await writer.wait_closed()
         return
 
+    # --8<-- [start:connection]
     # Each accepted socket gets an independent Connection. This coroutine is
     # its only owner, so protocol actions remain serialized in wire order.
     connection = ngh2.Connection(ngh2.Role.SERVER)
@@ -119,6 +124,7 @@ async def handle_connection(
             connection.receive_data(incoming)
             if process_request_events(connection, requests):
                 break
+    # --8<-- [end:connection]
     finally:
         writer.close()
         with suppress(ConnectionError, ssl.SSLError):
@@ -133,9 +139,11 @@ async def main() -> None:
     parser.add_argument("--port", type=int, default=8443)
     args = parser.parse_args()
 
+    # --8<-- [start:tls]
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.certfile, args.keyfile)
     context.set_alpn_protocols(["h2"])
+    # --8<-- [end:tls]
 
     server = await asyncio.start_server(
         handle_connection,

@@ -1,13 +1,15 @@
 name: Release
 
 on:
+  # Build every wheel when a change could break one, before a tag finds out;
+  # release pull requests change the version, so they build them too.
   pull_request:
     paths:
       - ".github/workflows/release.yml"
       - "CMakeLists.txt"
       - "pyproject.toml"
       - "src/ngh2/_version.py"
-      - "vendor/nghttp2"
+      - "vendor/**"
   push:
     tags: ["v*"]
 
@@ -20,7 +22,8 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate release
+    name: Validate the tag
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -28,21 +31,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify tag and package version
-        if: github.event_name == 'push'
+      - name: Match the tag to the package version on main
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          version="$(python3 -c 'import runpy; print(runpy.run_path("src/ngh2/_version.py")["__version__"])')"
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/*/_version.py)"
           grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$version"
           test "$RELEASE_TAG" = "v$version"
-          grep -Fq "## [$version] - " CHANGELOG.md
-          git fetch origin main
+          python3 .github/scripts/release_notes.py "$version" > /dev/null
           git merge-base --is-ancestor HEAD origin/main
 
   wheels:
     name: Wheels on ${{ matrix.platform }}
     needs: validate
+    # validate is skipped on pull requests.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -66,6 +69,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+      # Platform settings live in pyproject.toml under [tool.cibuildwheel].
       - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -76,6 +80,7 @@ jobs:
   sdist:
     name: Source distribution
     needs: validate
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -132,15 +137,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Create release from the changelog entry
+      # The version's CHANGELOG section opens the notes; GitHub appends the
+      # generated list of pull requests and their authors.
+      - name: Write the notes from the changelog
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 .github/scripts/release_notes.py "${RELEASE_TAG#v}" > notes.md
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          awk -v heading="## [${RELEASE_TAG#v}] - " \
-            'index($0, heading) == 1 { found = 1; next } found && /^## \[/ { exit } found' \
-            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+            --notes-file notes.md --generate-notes

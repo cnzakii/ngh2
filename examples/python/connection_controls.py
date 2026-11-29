@@ -1,6 +1,7 @@
 import ngh2
 
 
+# --8<-- [start:chunked]
 def transfer(
     source: ngh2.Connection,
     destination: ngh2.Connection,
@@ -9,6 +10,7 @@ def transfer(
     """Move schedulable bytes, optionally in transport-sized chunks."""
     while data := source.data_to_send(amount):
         destination.receive_data(data)
+    # --8<-- [end:chunked]
 
 
 def handshake(client: ngh2.Connection, server: ngh2.Connection) -> None:
@@ -30,6 +32,7 @@ def main() -> None:
     server = ngh2.Connection(ngh2.Role.SERVER)
     handshake(client, server)
 
+    # --8<-- [start:queries]
     # Query properties expose protocol state for a connection driver; they do
     # not replace events or make policy decisions.
     print(
@@ -40,12 +43,15 @@ def main() -> None:
         f"connection windows local={client.local_window_size()} "
         f"remote={client.remote_window_size()}"
     )
+    # --8<-- [end:queries]
 
+    # --8<-- [start:settings]
     # SETTINGS updates take effect for the peer when received and for the
     # sender's local_settings snapshot when acknowledged.
     client.update_settings({ngh2.Setting.MAX_FRAME_SIZE: 32_768})
     client.send_ping(b"health01")
     transfer(client, server)
+    # --8<-- [end:settings]
 
     received = server.events()
     settings = next(

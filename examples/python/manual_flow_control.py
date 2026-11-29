@@ -23,6 +23,7 @@ def handshake(client: ngh2.Connection, server: ngh2.Connection) -> None:
     server.events()
 
 
+# --8<-- [start:consume]
 def consume_available_data(connection: ngh2.Connection) -> int:
     """Consume current DATA events and release exactly that receive capacity."""
     consumed = 0
@@ -33,16 +34,19 @@ def consume_available_data(connection: ngh2.Connection) -> int:
             # padding is accounted for by ngh2 and must not be added here.
             connection.consume_received_data(event.stream_id, len(event.data))
     return consumed
+    # --8<-- [end:consume]
 
 
 def main() -> None:
     client = ngh2.Connection(ngh2.Role.CLIENT)
+    # --8<-- [start:config]
     # Manual receive-window updates let downstream consumption control when
     # the peer may send more body bytes.
     server = ngh2.Connection(
         ngh2.Role.SERVER,
         ngh2.Configuration(auto_window_update=False),
     )
+    # --8<-- [end:config]
     handshake(client, server)
 
     stream_id = client.send_request(
@@ -58,6 +62,7 @@ def main() -> None:
     offset = 0
     received = 0
 
+    # --8<-- [start:send]
     # Submit one bounded chunk at a time. WINDOW_UPDATE frames stay at the
     # server for this short demonstration, so the fourth chunk exhausts the
     # initial 65,535-byte stream window and leaves a visible queued tail.
@@ -71,12 +76,14 @@ def main() -> None:
         offset = end
         transfer(client, server)
         received += consume_available_data(server)
+    # --8<-- [end:send]
 
     print(
         f"application consumed {received:,} bytes; "
         f"{client.queued_body_size(stream_id):,} remain queued"
     )
 
+    # --8<-- [start:release]
     # Return the accumulated WINDOW_UPDATE frames. The next output drive can
     # then take the queued tail and complete the request body.
     transfer(server, client)
@@ -88,6 +95,7 @@ def main() -> None:
             f"application consumed {received:,} bytes; "
             f"{client.queued_body_size(stream_id):,} remain queued"
         )
+    # --8<-- [end:release]
 
     print(f"upload complete: {received:,} bytes")
 

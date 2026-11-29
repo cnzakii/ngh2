@@ -17,60 +17,86 @@ toolchain on Linux. Clone the nghttp2 submodule with the repository:
 git clone --recurse-submodules https://github.com/cnzakii/ngh2.git
 cd ngh2
 uv sync --locked
-```
-
-`.python-version` sets the development interpreter. Continuous integration
-also tests supported CPython 3.10 through 3.15, free-threaded CPython 3.14t and
-3.15t, and native builds on Linux (glibc and musl), macOS, and Windows, and
-runs the test suite under AddressSanitizer and UBSan.
-
-Enable the repository's pre-commit checks once after cloning:
-
-```console
 uv run --locked pre-commit install
 ```
 
-## Running Checks
+`.python-version` sets the development interpreter. Building from source
+compiles libnghttp2 statically into `ngh2._core`.
 
-Run the same static checks as the pre-commit hook:
+## Checks
+
+Run the same static checks as the pre-commit hook, then the tests and both
+distribution formats:
 
 ```console
 uv run --locked pre-commit run --all-files
-```
-
-Run the test suite and build both distribution formats:
-
-```console
 uv run --locked pytest -m "not h2spec"
 uv build
 ```
 
-Build the documentation with strict link validation:
-
-```console
-uv run --locked --no-dev --group docs zensical build --strict
-```
-
-Use `zensical serve` with the same `--no-dev --group docs` arguments for local
-preview.
-
-The full h2spec suite runs, with its expected failures listed in
-`tests/test_interop_h2spec.py`, when the external `h2spec` executable is
-installed:
+The full [h2spec](https://github.com/summerwind/h2spec) suite runs, with its
+expected failures listed in `tests/test_interop_h2spec.py`, when the external
+`h2spec` executable is installed:
 
 ```console
 uv run --locked pytest -m h2spec
 ```
 
-The coverage job traces the Cython extension and fails below 95.9% line
-coverage. Keep behavior tests focused on observable results rather than
-forcing impossible internal states to reach every line. Allocation-failure
-tests run in isolated, untraced subprocesses: failing the interpreter's
-allocator also interferes with coverage's own bookkeeping. These tests still
-gate correctness where CPython provides `_testcapi`, but their child-process
-execution is not included in the coverage percentage. Remaining gaps include
-native allocation failures, rare error translations, and internal consistency
-guards.
+CI runs the same checks and adds what a laptop cannot: the tests on every
+supported Python and platform (CPython 3.10 through 3.15, free-threaded 3.14t
+and 3.15t, on Linux, macOS and Windows, each on x86_64 and Arm64), in Alpine
+for the musllinux wheels, and under AddressSanitizer and UBSan, a coverage
+floor over the traced Cython modules, a wheel rebuilt from the sdist, and
+h2spec (a failure outside its expected-failure table fails). Changes to the
+build, the vendored library or the version also build every release wheel.
+
+The coverage floor, `fail_under` in `pyproject.toml`, is the measured total
+rounded down, minus one point, and never below 90. The pull request that
+raises the total raises the floor to match; the floor is never lowered.
+Codecov likewise fails a pull request that lowers the total by more than one
+point from its base.
+
+Allocation-failure tests run in isolated, untraced subprocesses: failing the
+interpreter's allocator also interferes with coverage's own bookkeeping.
+These tests still gate correctness where CPython provides `_testcapi`, but
+their child processes are not included in the coverage percentage. Remaining
+gaps include native allocation failures, rare error translations, and
+internal consistency guards.
+
+Add or update tests for observable behavior changes. Keep public exports,
+type stubs, documentation and native behavior synchronized.
+
+## Documentation
+
+The site is built with Zensical from `zensical.toml`. English pages live in
+`docs/en` and are the source; every other language mirrors them page for page
+under `docs/<lang>`, as [docs/translating/README.md](docs/translating/README.md)
+describes. The API reference is generated from the type stubs, which hold the
+public docstrings of the compiled modules, so the docs build never compiles
+the extension. Build every language into `site/` and preview them together:
+
+```console
+uv run --locked --group docs python docs/build.py --strict
+python -m http.server --directory site
+```
+
+Theme colors, fonts and the logo live in `docs/overrides/assets`.
+
+Keep tutorials progressive and connected, guides task-oriented, and the API
+reference complete and neutral. Explain what the user does, why, and what they
+observe, without binding internals that do not change how ngh2 is used.
+
+Code on the documentation pages is included from `examples/python` with
+`--8<--` snippets, using named sections for parts of a program; do not keep
+copies. Examples are standalone teaching programs: explain important protocol
+phases and ownership decisions with comments, show the printed result on the
+matching page, and add deterministic programs to `tests/test_examples.py`,
+which compares their output exactly. Do not replace a runnable lesson with
+assertion-oriented test code or hide its setup in a shared test helper.
+
+Read the Docs builds pull request previews with strict validation, `latest`
+from `main`, `stable` from the newest release, and versioned documentation
+from release tags using `.readthedocs.yaml`.
 
 ## Code Conventions
 
@@ -85,136 +111,152 @@ guards.
   `tests/interop/README.md`.
 - Prefer the standard library and existing dependencies. Add a dependency
   only for a current need.
-- Before 1.0, an incorrect design is replaced directly, without compatibility
-  aliases or shims.
+- Before 1.0, an incorrect design is replaced directly, without
+  compatibility aliases or shims.
 
 ### Boundaries
 
 - Validate protocol ranges, ownership, and C conversion boundaries where
-  values enter from the caller. Do not add checks that only restate type hints
-  unless they stabilize a public error contract.
+  values enter from the caller. Bytes from the network go to libnghttp2,
+  which validates them.
+- Inside the binding, trust the value. Do not add checks that restate type
+  hints unless they stabilize a public error contract.
 - Treat callback pointers and borrowed native buffers as callback-scoped
   unless the upstream API explicitly guarantees a longer lifetime. Comment
   ownership and callback lifetimes where they are not obvious.
 
-### Naming and Style
+### Naming and Data
 
 - Public names and docstrings follow Python conventions and describe HTTP/2
   behavior rather than C binding mechanics.
-- When a Python contract changes, update runtime behavior, public exports,
-  `.pyi` stubs, documentation, and tests together.
-- Ruff and ty do not read Cython source. Binding changes must also pass
-  `cython-lint`, compile, and run the relevant tests.
+- Protocol activity is reported as events returned by `Connection.events()`,
+  not as callbacks.
 
-### Tests
+### Style
 
-- Add the smallest test that fails when the changed behavior breaks. Use
-  behavior tests for documented results, hyper-h2 or h2spec interoperability
-  for bytes on the wire, and reproducible measurements for performance claims.
+- Ruff formats and lints Python, ty checks types, and cython-lint checks
+  Cython.
+- Order class members: class attributes, `__init__` and alternate
+  constructors, properties, public methods, protocol methods such as
+  `__repr__`, then private methods.
+- Separate the logical steps of a function with a single blank line.
+- Comments state what the code does, or why when the code cannot show it.
+  They do not discuss alternatives or history. Docstrings state the
+  contract: what a method returns, raises and owns.
+
+## Tests
+
+A test states one claim about a contract and fails when that claim breaks.
+
+### What to Test
+
+- Start from a contract the code owns: a public docstring, an RFC
+  requirement the binding is responsible for, a lifecycle promise, or an
+  error the caller can act on.
+- Name the plausible wrong implementation the test would catch; if no
+  realistic bug fails it, do not write it.
+- Do not test libnghttp2 internals, private helpers, or annotation spelling.
+  Do test that the binding wires them correctly.
 - Do not add tests that only restate constants, types, or implementation
   spelling.
 
-## Performance measurements
+### Tests Never Justify Defensive Code
 
-Run both implementations from the same checkout and locked environment on an
-otherwise idle machine. Each workload checks that both endpoints complete the
-expected requests, responses, and body transfers before timing starts.
-Connections and HPACK state are reused; timings exclude connection setup,
-sockets, TLS, and application work.
+Do not add guards, `isinstance` checks or fallback branches to `src` so that
+a test passes with an impossible input.
 
-```console
-uv sync --locked
-rm -f build/python-benchmark.json
-uv run --locked python benchmarks/compare_h2.py \
-  --processes 20 --values 3 --warmups 3 --min-time 0.1 \
-  -o build/python-benchmark.json
-cp build/python-benchmark.json docs/assets/python-benchmark.json
-uv run --locked python benchmarks/render_results.py \
-  docs/assets/python-benchmark.json \
-  --table docs/assets/python-benchmark.md \
-  --readme README.md
-```
+### How to Write a Test
 
-The result records the measured checkout with `git describe --dirty`, so it is
-written outside tracked files while measuring. The renderer updates the README
-table between its markers; a test fails if the two drift apart. Inspect
-`pyperf` warnings before publishing results. Times are per iteration: one
-request, or ten for the concurrent scenarios. The module
-docstring of `benchmarks/compare_h2.py` lists the terms both libraries are held
-to.
+- Name the test as its claim:
+  `test_normal_completion_closes_the_stream_on_both_peers`.
+- Separate arrange, act and assert with single blank lines, and assert the
+  whole observable result with equality where possible.
+- Use `pytest.raises` with the specific exception and a `match` on the part
+  the caller relies on, and `pytest.mark.parametrize` with readable ids for
+  one rule over many inputs.
+- Use behavior tests for documented results, and hyper-h2 or h2spec
+  interoperability for bytes on the wire.
+- The allocation-failure tests fail one allocation of a call at a time with
+  CPython's `_testcapi.set_nomemory()`. uv-managed interpreters leave
+  `_testcapi` out and skip these tests; CI's sanitizer and coverage jobs run
+  them on setup-python's interpreter, and locally `--python` with a
+  python.org or Homebrew build does.
+- Warnings are errors. For a contract whose failure is costly, such as a
+  lifecycle or a wire format, break the code once by hand and confirm that a
+  test fails.
 
-Refresh the published comparison for each release. Between releases,
-[CodSpeed](https://codspeed.io/) runs the ngh2 side of the same workloads on
-every pull request and reports changes against `main`. Run them locally with:
+## Benchmarks
+
+CodSpeed measures the benchmarks in `benchmarks/test_codspeed.py`, the
+ngh2 side of the published scenarios, on every pull request and reports
+changes against `main`. Run them locally with:
 
 ```console
 uv run --locked pytest benchmarks/test_codspeed.py --codspeed
 ```
 
-## Documentation and examples
+The comparison the README publishes, `benchmarks/compare.py`, runs ngh2
+against h2: a client and a server of one library joined in memory, so the
+numbers are protocol work on one core, without sockets or an event loop. It
+measures connection setup, bulk transfer, requests per second with their
+latency and memory per idle connection, timed with pyperf;
+its module docstring lists the terms both libraries are held to and the
+sources the scenarios follow.
 
-Keep the documented learning path in protocol order: first exchange, protocol
-model, multiplexing, complete messages, transport integration, flow control,
-event handling, recovery, then optional controls.
+`compare.py --readme` writes the README's tables and environment line
+between `<!-- benchmark:start -->` and `<!-- benchmark:end -->`; never edit
+them by hand. Measure a committed checkout on an otherwise idle machine:
 
-The README, runnable examples, and `docs/site` are coordinated entry points;
-reuse the canonical example source instead of maintaining copies. Keep
-tutorials progressive and connected, guides task-oriented, and the API
-reference complete and neutral. Explain what the user does, why, and what they
-observe, without binding internals that do not change how ngh2 is used.
+```console
+uv run --locked python benchmarks/compare.py --readme
+```
 
-Examples are standalone teaching programs. Explain important protocol phases
-and ownership decisions with comments, show the observable result in the
-matching guide, and add deterministic programs to `tests/test_examples.py`.
-Do not replace a runnable lesson with assertion-oriented test code or hide its
-setup in a shared test helper.
+`benchmarks/environment.py` records the environment with the results: the
+CPU model, the operating system and architecture, the Python version and
+implementation and whether it is free-threaded, the measured libraries'
+versions and the date. It never records host or user names, paths, the
+interpreter's location or the kernel release, and `--readme` refuses a
+partial run.
 
-Pull requests build the documentation with strict validation. Read the Docs
-also builds pull request previews, `latest` from `main`, `stable` from the
-newest release, and versioned documentation from release tags using
-`.readthedocs.yaml`.
+pyperf's own metadata stays out of the results. On Linux, run
+`uv run --locked python -m pyperf system tune` first, and read pyperf's
+warnings before publishing. `--quick`, `--stack` and `--only` give fast,
+partial runs while iterating.
+
+Refresh the results for each release, and include before and after
+measurements in a pull request that claims a performance change.
 
 ## Releases
 
-ngh2 publishes final releases as `X.Y.Z`:
+ngh2 publishes final releases as `X.Y.Z`: increment `X` for incompatible
+public changes after 1.0, `Y` for backward-compatible functionality (and,
+before 1.0, intentional incompatible changes), and `Z` for fixes for bugs,
+security issues, installation and packaging failures, or faults in published
+artifacts. Documentation, tests, CI, and internal tooling changes do not by
+themselves trigger a release.
 
-- increment `X` for incompatible public API or behavior changes after the
-  public API becomes stable at 1.0;
-- increment `Y` for backward-compatible public functionality; before 1.0,
-  also use it for intentional incompatible public changes;
-- increment `Z` for backward-compatible fixes for bugs, security issues,
-  installation and packaging failures, or faults in published release
-  artifacts or metadata.
-
-A security fix that must break public compatibility follows the incompatible
-change rule instead.
-
-Documentation, tests, CI, and internal tooling changes do not by themselves
-trigger a package release. Development documentation is published from `main`
-as `latest`, and those changes are included in the next qualifying release.
-Security issues and broken published artifacts may require an immediate
-maintenance release; otherwise, related changes are released together.
-
-Every release starts with a pull request that updates `src/ngh2/_version.py`
-and moves the relevant changelog entries under
-`## [X.Y.Z] - YYYY-MM-DD`. Tag the release pull request's merge commit only
-after the required checks have passed and no release-blocking issue is known:
+Every release updates `src/ngh2/_version.py` and records the vendored
+libnghttp2 version. Its CHANGELOG section, dated, opens the GitHub release
+notes, above the list of pull requests, so write it for users;
+`python3 .github/scripts/release_notes.py X.Y.Z` prints the notes as they
+will appear, and the release stops before publishing if the section is
+missing. Release pull requests build and test every wheel and the source
+distribution without publishing. Tag the merge commit only after the
+required checks have passed and no release-blocking issue is known:
 
 ```console
 git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-The tag builds and tests the source distribution and platform wheels, publishes
-them to PyPI through Trusted Publishing, and creates the GitHub release. PyPI
-files are immutable; fix a broken release with a new version rather than
-reusing an uploaded filename. Pull requests that change the release workflow,
-`pyproject.toml`, or `src/ngh2/_version.py`, including release pull requests,
-run the same wheel and source distribution builds and tests without
-publishing.
+The tag publishes the wheels and source distribution to PyPI through Trusted
+Publishing, then creates the GitHub release. PyPI files are immutable; fix a
+broken release with a new version. Afterwards, verify the PyPI files and
+installation, the GitHub release, and the `stable` documentation build on
+Read the Docs.
 
-After publication, verify the PyPI files and installation, the GitHub release,
-and the `stable` documentation build on Read the Docs.
+Wheels are built for 64-bit CPython on Linux (manylinux and musllinux),
+macOS and Windows, each on x86_64 and Arm64; 32-bit wheels are not built.
 
 By contributing, you agree that your contribution is licensed under the
 project's [MIT License](LICENSE).

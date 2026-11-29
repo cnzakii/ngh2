@@ -4,49 +4,62 @@ site_description = "A fast Sans-I/O HTTP/2 library for Python."
 site_author = "ngh2 contributors"
 site_url = "https://ngh2.readthedocs.io/"
 copyright = "Copyright &copy; 2026 ngh2 contributors"
-docs_dir = "docs/site"
-site_dir = "site"
 repo_url = "https://github.com/cnzakii/ngh2"
 repo_name = "cnzakii/ngh2"
-extra_css = ["stylesheets/extra.css"]
 
+# English is the source. docs/build.py builds it, then each translation in
+# docs/<lang>/ from this same file with the values in docs/translating/<lang>.toml.
+docs_dir = "docs/en"
+site_dir = "site"
+extra_css = ["assets/stylesheets/ngh2.css"]
+
+# Page titles come from each page's front matter, so every language names its
+# own pages; only the section labels are translated, in docs/translating/.
 nav = [
-    { "Overview" = "index.md" },
-    { "Learn ngh2" = [
-        { "First HTTP/2 exchange" = "learn/first-exchange.md" },
-        { "Protocol model" = "learn/protocol-model.md" },
-        { "Multiplex two streams" = "learn/multiplexing.md" },
-        { "HTTP message lifecycle" = "learn/message-lifecycle.md" },
+    "index.md",
+    { "Learn" = [
+        "learn/first-exchange.md",
+        "learn/protocol-model.md",
+        "learn/message-lifecycle.md",
     ] },
-    { "Integrate ngh2" = [
-        { "Drive an asyncio transport" = "guides/transport.md" },
-        { "Serve with asyncio" = "guides/server.md" },
-        { "Flow control and backpressure" = "guides/flow-control.md" },
-        { "Events and actions" = "guides/events.md" },
-        { "Errors and shutdown" = "guides/errors-and-shutdown.md" },
+    { "Guides" = [
+        "guides/client.md",
+        "guides/server.md",
+        "guides/flow-control.md",
+        "guides/events.md",
+        "guides/errors-and-shutdown.md",
     ] },
-    { "Advanced HTTP/2" = [
-        { "Overview" = "advanced.md" },
-        { "SETTINGS, PING, and state" = "advanced/settings-and-ping.md" },
-        { "Server push" = "advanced/server-push.md" },
-        { "RFC 9218 priorities" = "advanced/priorities.md" },
-        { "h2c and extended CONNECT" = "advanced/h2c-and-connect.md" },
-        { "ALTSVC and ORIGIN" = "advanced/alternative-services.md" },
+    { "HTTP/2 features" = [
+        "features/settings-and-ping.md",
+        "features/server-push.md",
+        "features/priorities.md",
+        "features/h2c-and-connect.md",
+        "features/alternative-services.md",
     ] },
-    { "Python API" = "reference.md" },
+    { "API reference" = [
+        "reference/index.md",
+        "reference/connection.md",
+        "reference/config.md",
+        "reference/headers.md",
+        "reference/events.md",
+        "reference/errors.md",
+    ] },
     { "Project" = [
-        { "Changelog" = "changelog.md" },
-        { "Security" = "security.md" },
-        { "Contributing" = "contributing.md" },
-        { "License" = "license.md" },
+        "project/changelog.md",
+        "project/security.md",
+        "project/contributing.md",
+        "project/license.md",
     ] },
 ]
 
 [project.theme]
 variant = "modern"
+custom_dir = "docs/overrides"
+# System fonts: no third-party font requests, and native CJK glyphs.
+font = false
 language = "en"
-logo = "assets/ngh2.svg"
-favicon = "assets/ngh2.svg"
+logo = "assets/brand/ngh2-logo.svg"
+favicon = "assets/brand/ngh2-favicon.svg"
 features = [
     "content.code.copy",
     "navigation.footer",
@@ -64,14 +77,26 @@ features = [
 repo = "fontawesome/brands/github"
 
 [[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
 scheme = "default"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to light mode"
+
+[[project.extra.alternate]]
+name = "English"
+link = "/"
+lang = "en"
+
+[[project.extra.alternate]]
+name = "简体中文"
+link = "/zh/"
+lang = "zh"
 
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.attr_list]
@@ -90,43 +115,50 @@ pygments_lang_class = true
 [project.markdown_extensions.pymdownx.inlinehilite]
 
 [project.markdown_extensions.pymdownx.snippets]
-base_path = [
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
-    "LICENSE",
-    "docs/assets/python-benchmark.md",
-    "examples/python/first_round_trip.py",
-    "examples/python/multiplexed_round_trip.py",
-    "examples/python/message_lifecycle.py",
-    "examples/python/asyncio_client.py",
-    "examples/python/asyncio_server.py",
-    "examples/python/manual_flow_control.py",
-    "examples/python/graceful_shutdown.py",
-    "examples/python/connection_controls.py",
-    "examples/python/server_push.py",
-    "examples/python/priorities.py",
-    "examples/python/h2c_and_connect.py",
-    "examples/python/alternative_services.py",
-]
+# Paths are relative to the repository root, so both languages include the
+# same examples and project files instead of keeping copies.
+base_path = ["."]
 check_paths = true
+# Sections inside a function are shown without the function's indentation.
+dedent_subsections = true
 
 [project.markdown_extensions.pymdownx.superfences]
+custom_fences = [
+    { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
 
 [project.plugins.mkdocstrings.handlers.python]
 paths = ["src"]
 inventories = ["https://docs.python.org/3/objects.inv"]
 
 [project.plugins.mkdocstrings.handlers.python.options]
-allow_inspection = true
+allow_inspection = false
 docstring_style = "google"
-extensions = ["docs/griffe_runtime_docstrings.py:RuntimeDocstrings"]
 filters = ["!^_"]
-members = true
 members_order = "source"
 separate_signature = true
 show_signature_annotations = true
-show_root_full_path = false
+signature_crossrefs = true
 show_root_heading = true
+show_root_full_path = false
+show_symbol_type_heading = true
+show_symbol_type_toc = false
+show_if_no_docstring = true
+show_overloads = true
+overloads_only = true
+show_bases = true
+merge_init_into_class = true
+modernize_annotations = true
+summary = true
 show_labels = false
 show_source = false
+heading_level = 2
+
+[project.plugins.mkdocstrings.handlers.python.options.docstring_options]
+# Exact annotations come from the .pyi stubs.
+warn_missing_types = false
+warn_unknown_params = false
+ignore_init_summary = true

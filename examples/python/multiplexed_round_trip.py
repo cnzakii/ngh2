@@ -28,6 +28,7 @@ def main() -> None:
     server = ngh2.Connection(ngh2.Role.SERVER)
     handshake(client, server)
 
+    # --8<-- [start:requests]
     # Application state is keyed by stream ID because events from every active
     # request share the same connection-level event queue.
     paths_by_stream: dict[int, str] = {}
@@ -43,6 +44,7 @@ def main() -> None:
         )
         paths_by_stream[stream_id] = path
         print(f"client opened {path} on stream {stream_id}")
+    # --8<-- [end:requests]
 
     transfer(client, server)
     requests = {
@@ -51,6 +53,7 @@ def main() -> None:
         if isinstance(event, ngh2.RequestReceived)
     }
 
+    # --8<-- [start:responses]
     # Finish /fast first. HTTP/2 does not require response completion order to
     # match request order.
     bodies: dict[int, bytearray] = {}
@@ -66,7 +69,9 @@ def main() -> None:
         )
         server.send_data(stream_id, body, end_stream=True)
         transfer(server, client)
+        # --8<-- [end:responses]
 
+        # --8<-- [start:events]
         # Route every event through event.stream_id. DataReceived is a chunk,
         # while StreamClosed is the reliable completion signal.
         for event in client.events():
@@ -87,6 +92,7 @@ def main() -> None:
                     f"client completed {completed_path}: "
                     f"{completed_body.decode().strip()}"
                 )
+        # --8<-- [end:events]
 
 
 if __name__ == "__main__":

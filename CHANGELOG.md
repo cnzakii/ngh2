@@ -4,6 +4,12 @@ User-visible changes to ngh2 are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Docstrings now live in the type stubs, so editors such as Pyright and
+  Pylance show them on hover and completion. `help()` on the compiled
+  classes and functions shows their signatures only.
+
 ## [0.6.0] - 2026-11-23
 
 ### Changed
