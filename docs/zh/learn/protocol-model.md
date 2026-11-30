@@ -1,7 +1,6 @@
 ---
 title: 协议模型
 description: 在一个 HTTP/2 连接上运行两个请求，看清流、事件和输出如何配合，以及哪些工作归你的程序负责。
-source_commit: 96c18ac
 ---
 
 # 理解协议模型
@@ -95,7 +94,7 @@ sequenceDiagram
 
 - `ResponseReceived` 表示响应开始。
 - `DataReceived` 带有响应主体的一个 DATA 帧。主体可能分成任意多个这样的事件到达，所以客户端把每个分块追加起来。
-- `StreamClosed` 表示流结束。无论流以何种方式结束，它都是每个流最后收到的那个事件，所以要在这里释放每个流的状态。
+- `StreamClosed` 表示流结束。它是流收到的最后一个事件，所以要在这里释放每个流的状态。如果整个连接先结束，则由 `ConnectionClosed` 结束所有仍打开的流。
 
 `StreamClosed` 还会说明流是否正常结束。`error_code` 是结束该流的 HTTP/2 错误码，正常关闭时为 `NO_ERROR`。本端已经放入队列的操作无法完成时，`local_error` 是一个异常，否则为 `None`。只有两者都没有出现的流，才能作为成功的响应交给上层。
 
@@ -120,7 +119,7 @@ sequenceDiagram
 
 - 驱动程序用 `receive_data()` 传入字节，每次输入之后都取完 `events()` 和 `data_to_send()`。
 - 一个连接承载许多流；每个流事件都按 `event.stream_id` 分发。
-- `StreamClosed` 是每个流的最后一个事件：先检查 `local_error` 和 `error_code`，再释放该流的状态。
+- `StreamClosed` 是流的最后一个事件：先检查 `local_error` 和 `error_code`，再释放该流的状态。`ConnectionClosed` 会结束所有仍打开的流。
 
 ## 下一步 {#next-steps}
 

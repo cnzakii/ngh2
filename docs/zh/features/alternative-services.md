@@ -1,7 +1,6 @@
 ---
 title: ALTSVC 与 ORIGIN
 description: 发送和接收 HTTP/2 ALTSVC 帧与 ORIGIN 帧，并把通告与信任决策分开。
-source_commit: 96c18ac
 ---
 
 # 通告备选服务和源

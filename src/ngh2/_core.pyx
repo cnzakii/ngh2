@@ -72,7 +72,12 @@ cdef extern from "Python.h":
     void Py_XDECREF(PyObject *)
 
 
-_DEFAULT_PING_OPAQUE_DATA = bytes(8)
+# libnghttp2's default outbound queue limit. New streams stop here, and the
+# native limit sits max_outbound_ack higher, so frames the peer provokes
+# cannot push a queue this side filled past it.
+cdef size_t _MAX_QUEUED_FRAMES = 5_000
+# RFC 9113 section 4.1: every frame starts with a nine-octet header.
+cdef size_t _FRAME_HEADER_LENGTH = 9
 
 
 def pack_settings_payload(settings):
@@ -111,12 +116,6 @@ cdef class _BodySource:
 
     def __cinit__(self):
         self.chunks = []
-        self.head = 0
-        self.offset = 0
-        self.queued_size = 0
-        self.ended = False
-        self.deferred = False
-        self.trailers = None
 
 
 # Configuration is frozen, so connections can share the default.
@@ -133,8 +132,11 @@ cdef class Connection:
     cdef Py_ssize_t _output_size
     cdef Py_ssize_t _output_remaining
     cdef object _callback_error
+    # Lifecycle: created (_initialized), initiated, then terminating once no
+    # new work is accepted and closed after ConnectionClosed. _failed overrides
+    # them all; a failed connection only raises.
     cdef bint _initialized
-    cdef bint _active
+    cdef bint _initiated
     cdef bint _failed
     cdef bint _terminating
     cdef bint _closing
@@ -162,25 +164,11 @@ cdef class Connection:
     cdef dict _deferred_resets
 
     def __cinit__(self):
-        self._session = NULL
-        self._output = NULL
-        self._output_remaining = 0
-        self._callback_error = None
-        self._initialized = False
-        self._active = False
-        self._failed = False
-        self._terminating = False
-        self._closing = False
-        self._closed = False
-        self._close_error_code = 0
+        # Cython zeroes C fields and sets object fields to None.
         self._close_debug_data = b""
-        self._local_extensible_priority = False
         self._events = []
         self._bodies = {}
-        self._queued_body_size = 0
         self._current_headers = []
-        self._current_header_size = 0
-        self._data_payload = None
         self._responses = set()
         self._unconsumed = {}
         self._local_stream_errors = {}
@@ -238,30 +226,16 @@ cdef class Connection:
         Py_XDECREF(self._output)
 
     def initiate_connection(self, settings=None):
-        cdef list entries
-        cdef _nghttp2.nghttp2_settings_entry *native_entries = NULL
-        cdef size_t count
+        cdef list entries = _normalize_settings(settings)
         cdef int result
 
-        entries = _normalize_settings(settings)
         self._require_created()
-        if <size_t>len(entries) > self._max_settings:
-            raise ValueError("settings exceed the configured entry limit")
-        count = len(entries)
-        if count:
-            native_entries = _make_settings(entries)
-        try:
-            result = _nghttp2.nghttp2_submit_settings(
-                self._session, _nghttp2.NGHTTP2_FLAG_NONE,
-                native_entries, count,
-            )
-        finally:
-            free(native_entries)
+        self._check_settings_limit(entries)
+        result = self._submit_settings(entries)
         if result < 0:
             self._raise_native_error(result)
-
-        self._local_extensible_priority = (9, 1) in entries
-        self._active = True
+        self._local_extensible_priority = _enables_extensible_priority(entries)
+        self._initiated = True
 
     def initiate_upgrade(
         self,
@@ -271,8 +245,6 @@ cdef class Connection:
         bint head_request=False,
     ):
         cdef list entries = []
-        cdef _nghttp2.nghttp2_settings_entry *native_entries = NULL
-        cdef size_t count = 0
         cdef const uint8_t *pointer = NULL
         cdef int result
 
@@ -286,40 +258,28 @@ cdef class Connection:
         if self._server:
             entries = _normalize_settings(local_settings)
         self._require_created()
-        if self._server:
-            if <size_t>len(entries) > self._max_settings:
-                raise ValueError("settings exceed the configured entry limit")
-            count = len(entries)
-            if count:
-                native_entries = _make_settings(entries)
+        self._check_settings_limit(entries)
 
         self._callback_error = None
-        try:
-            result = _nghttp2.nghttp2_session_upgrade2(
-                self._session, pointer, PyBytes_GET_SIZE(settings_payload),
-                head_request, NULL,
-            )
-            self._raise_callback_or_native(result)
-        except BaseException:
-            free(native_entries)
-            raise
+        result = _nghttp2.nghttp2_session_upgrade2(
+            self._session, pointer, PyBytes_GET_SIZE(settings_payload),
+            head_request, NULL,
+        )
+        self._raise_callback_or_native(result)
 
         if self._server:
             try:
-                result = _nghttp2.nghttp2_submit_settings(
-                    self._session,
-                    _nghttp2.NGHTTP2_FLAG_NONE,
-                    native_entries,
-                    count,
-                )
-            finally:
-                free(native_entries)
+                result = self._submit_settings(entries)
+            except BaseException:
+                # The upgrade is applied and cannot be undone.
+                self._fail()
+                raise
             if result < 0:
                 self._fail()
                 raise _nghttp2_error(result)
-            self._local_extensible_priority = (9, 1) in entries
+            self._local_extensible_priority = _enables_extensible_priority(entries)
 
-        self._active = True
+        self._initiated = True
 
     def receive_data(self, data):
         cdef Py_buffer view
@@ -360,7 +320,7 @@ cdef class Connection:
             limit = _nonnegative_size(amount, "amount")
         if self._failed:
             raise ConnectionStateError("Connection is no longer usable")
-        if limit == 0 or not self._active:
+        if limit == 0 or not self._initiated:
             return b""
 
         self._output_size = 0
@@ -395,7 +355,7 @@ cdef class Connection:
 
         fields = _normalize_headers(headers)
         count = len(fields)
-        native_headers = _make_headers(fields, count)
+        native_headers = _make_headers(fields)
         if not end_stream:
             provider.read_callback = _read_body
             provider.source.ptr = NULL
@@ -408,6 +368,7 @@ cdef class Connection:
                 raise ConnectionClosingError(
                     "the connection cannot create another request stream",
                 )
+            self._require_queue_room()
             stream_id = _nghttp2.nghttp2_submit_request2(
                 self._session, NULL, native_headers, count,
                 provider_pointer, NULL,
@@ -431,7 +392,7 @@ cdef class Connection:
         stream_id = _stream_id(stream_id)
         fields = _normalize_headers(headers)
         count = len(fields)
-        native_headers = _make_headers(fields, count)
+        native_headers = _make_headers(fields)
         if not end_stream:
             provider.read_callback = _read_body
             provider.source.ptr = NULL
@@ -464,7 +425,7 @@ cdef class Connection:
         stream_id = _stream_id(stream_id)
         fields = _normalize_headers(headers)
         count = len(fields)
-        native_headers = _make_headers(fields, count)
+        native_headers = _make_headers(fields)
         try:
             self._require_active()
             if not self._server:
@@ -515,12 +476,13 @@ cdef class Connection:
         stream_id = _stream_id(stream_id)
         fields = _normalize_headers(headers)
         count = len(fields)
-        native_headers = _make_headers(fields, count)
+        native_headers = _make_headers(fields)
         try:
             self._require_active()
             if not self._server:
                 raise ConnectionStateError("a client cannot send push promises")
             self._require_stream(stream_id)
+            self._require_queue_room()
             promised_stream_id = _nghttp2.nghttp2_submit_push_promise(
                 self._session, _nghttp2.NGHTTP2_FLAG_NONE, stream_id,
                 native_headers, count, NULL,
@@ -609,29 +571,16 @@ cdef class Connection:
             self._raise_native_error(result)
 
     def update_settings(self, settings):
-        cdef list entries
-        cdef _nghttp2.nghttp2_settings_entry *native_entries = NULL
-        cdef size_t count
+        cdef list entries = _normalize_settings(settings)
         cdef int result
 
-        entries = _normalize_settings(settings)
         self._require_active()
-        if <size_t>len(entries) > self._max_settings:
-            raise ValueError("settings exceed the configured entry limit")
-        count = len(entries)
-        if count:
-            native_entries = _make_settings(entries)
-        try:
-            result = _nghttp2.nghttp2_submit_settings(
-                self._session, _nghttp2.NGHTTP2_FLAG_NONE,
-                native_entries, count,
-            )
-        finally:
-            free(native_entries)
+        self._check_settings_limit(entries)
+        result = self._submit_settings(entries)
         if result < 0:
             self._raise_native_error(result)
 
-    def send_ping(self, opaque_data=_DEFAULT_PING_OPAQUE_DATA):
+    def send_ping(self, opaque_data=b"\x00\x00\x00\x00\x00\x00\x00\x00"):
         cdef int result
 
         self._require_active()
@@ -755,15 +704,17 @@ cdef class Connection:
         cdef int result
 
         stream_id = _stream_id(stream_id)
+        if not PyBytes_Check(field_value):
+            raise TypeError("field_value must be bytes")
         self._require_active()
         if self._server:
             raise ConnectionStateError(
                 "a server cannot send PRIORITY_UPDATE frames",
             )
-        if _nghttp2.nghttp2_session_get_remote_settings(self._session, 9) == 0:
+        if _nghttp2.nghttp2_session_get_remote_settings(
+            self._session, _nghttp2.NGHTTP2_SETTINGS_NO_RFC7540_PRIORITIES,
+        ) == 0:
             return False
-        if not PyBytes_Check(field_value):
-            raise TypeError("field_value must be bytes")
         result = _nghttp2.nghttp2_submit_priority_update(
             self._session, _nghttp2.NGHTTP2_FLAG_NONE, stream_id,
             <const uint8_t *>PyBytes_AS_STRING(field_value),
@@ -895,7 +846,11 @@ cdef class Connection:
         self._require_drivable()
         if self._terminating:
             return False
-        return bool(_nghttp2.nghttp2_session_check_request_allowed(self._session))
+        return bool(
+            _nghttp2.nghttp2_session_check_request_allowed(self._session)
+            and _nghttp2.nghttp2_session_get_outbound_queue_size(self._session)
+            < _MAX_QUEUED_FRAMES
+        )
 
     def queued_body_size(self, stream_id=None):
         cdef _BodySource body
@@ -943,7 +898,7 @@ cdef class Connection:
             raise ConnectionStateError("Connection is not initialized")
         if self._failed:
             raise ConnectionStateError("Connection is no longer usable")
-        if self._active:
+        if self._initiated:
             raise ConnectionStateError("Connection is already initiated")
 
     cdef void _require_active(self) except *:
@@ -956,16 +911,50 @@ cdef class Connection:
         """Require an initiated session that may still expose final output."""
         if self._failed:
             raise ConnectionStateError("Connection is no longer usable")
-        if not self._active:
+        if not self._initiated:
             raise ConnectionStateError("Connection is not initiated")
 
     cdef void _require_stream(self, int32_t stream_id) except *:
         """Require a stream that is still tracked by the HTTP/2 state machine."""
-        if _nghttp2.nghttp2_session_get_stream_local_close(
-            self._session,
-            stream_id,
-        ) < 0:
-            raise StreamUnavailableError("stream does not exist")
+        if _stream_exists(self._session, stream_id):
+            return
+        # libnghttp2 opens a local stream only when its HEADERS are sent.
+        if (stream_id & 1) != self._server and <uint32_t>stream_id < (
+            _nghttp2.nghttp2_session_get_next_stream_id(self._session)
+        ):
+            raise StreamUnavailableError(
+                "stream has closed or its headers have not been sent yet",
+            )
+        raise StreamUnavailableError("stream does not exist")
+
+    cdef void _check_settings_limit(self, list entries) except *:
+        """Reject more SETTINGS entries than the configured limit."""
+        if <size_t>len(entries) > self._max_settings:
+            raise ValueError("settings exceed the configured entry limit")
+
+    cdef int _submit_settings(self, list entries) except? 1:
+        """Queue one SETTINGS frame and return the native result."""
+        cdef _nghttp2.nghttp2_settings_entry *native_entries = NULL
+        cdef size_t count = len(entries)
+        cdef int result
+
+        if count:
+            native_entries = _make_settings(entries)
+        try:
+            result = _nghttp2.nghttp2_submit_settings(
+                self._session, _nghttp2.NGHTTP2_FLAG_NONE, native_entries, count,
+            )
+        finally:
+            free(native_entries)
+        return result
+
+    cdef void _require_queue_room(self) except *:
+        """Refuse a new stream before its frames could overflow the native queue."""
+        if (
+            _nghttp2.nghttp2_session_get_outbound_queue_size(self._session)
+            >= _MAX_QUEUED_FRAMES
+        ):
+            raise ConnectionStateError("too many frames are waiting to be sent")
 
     cdef void _raise_native_error(self, int error_code) except *:
         """Raise a translated error and invalidate the connection when fatal."""
@@ -986,10 +975,7 @@ cdef class Connection:
         if error is not None:
             self._fail()
             raise error
-        error = _nghttp2_error(<int>result)
-        if _nghttp2.nghttp2_is_fatal(<int>result):
-            self._fail()
-        raise error
+        self._raise_native_error(<int>result)
 
     cdef void _fail(self):
         """Release all connection-owned state and permanently invalidate it."""
@@ -1002,10 +988,7 @@ cdef class Connection:
         self._callback_error = None
         self._discard_pending_state()
         self._failed = True
-        self._active = False
-        self._terminating = False
-        self._closing = False
-        self._closed = True
+        self._initiated = False
 
     cdef void _discard_pending_state(self):
         """Release Python-owned protocol state that can no longer progress."""
@@ -1023,7 +1006,7 @@ cdef class Connection:
     cdef void _update_terminal_state(self):
         """Stop accepting work once native state no longer wants any I/O."""
         if (
-            self._active
+            self._initiated
             and not self._closed
             and not _nghttp2.nghttp2_session_want_read(self._session)
             and not _nghttp2.nghttp2_session_want_write(self._session)
@@ -1181,6 +1164,10 @@ cdef void _apply_configuration(
         option, max_deflate_dynamic_table_size,
     )
     _nghttp2.nghttp2_option_set_max_outbound_ack(option, max_outbound_ack)
+    _nghttp2.nghttp2_option_set_max_outbound_queue_size(
+        option,
+        _MAX_QUEUED_FRAMES + min(max_outbound_ack, <size_t>-1 - _MAX_QUEUED_FRAMES),
+    )
     _nghttp2.nghttp2_option_set_max_settings(option, max_settings)
     _nghttp2.nghttp2_option_set_stream_reset_rate_limit(option, reset_burst, reset_rate)
     _nghttp2.nghttp2_option_set_max_continuations(option, max_continuations)
@@ -1196,54 +1183,62 @@ cdef void _apply_configuration(
     )
 
 
+cdef object _freeze_header(object item, bint exact_bytes):
+    """Validate one field and return it as a tuple or NeverIndexedHeader.
+
+    Custom pairs can yield fresh bytes unrelated to their storage, so they are
+    rebuilt. With ``exact_bytes``, bytes subclasses are copied too: queued
+    fields must not finalize subclasses inside native callbacks.
+    """
+    cdef object name, value
+    cdef bint copy_pair = (
+        type(item) is not tuple and type(item) is not NeverIndexedHeader
+    )
+
+    try:
+        name, value = item
+    except (TypeError, ValueError):
+        raise TypeError("each header must be a pair of bytes") from None
+    if not PyBytes_Check(name) or not PyBytes_Check(value):
+        raise TypeError("each header must be a pair of bytes")
+    if exact_bytes and type(name) is not bytes:
+        name = PyBytes_FromStringAndSize(
+            PyBytes_AS_STRING(name), PyBytes_GET_SIZE(name),
+        )
+        copy_pair = True
+    if exact_bytes and type(value) is not bytes:
+        value = PyBytes_FromStringAndSize(
+            PyBytes_AS_STRING(value), PyBytes_GET_SIZE(value),
+        )
+        copy_pair = True
+    if not copy_pair:
+        return item
+    # isinstance() on a plain tuple would fall back to a __class__ lookup.
+    if type(item) is NeverIndexedHeader or (
+        type(item) is not tuple and isinstance(item, NeverIndexedHeader)
+    ):
+        return NeverIndexedHeader(name, value)
+    return (name, value)
+
+
 cdef list _normalize_headers(object headers, bint deferred=False):
     """Freeze producer-owned fields before advancing to the next item."""
     cdef list result
-    cdef object item, name, value
-    cdef bint copy_pair
 
     # Built-in collections need no producer calls; _make_headers freezes pairs.
     if not deferred and (type(headers) is list or type(headers) is tuple):
         return list(headers)
     result = []
     for item in headers:
-        try:
-            name, value = item
-        except (TypeError, ValueError):
-            raise TypeError("each header must be a pair of bytes") from None
-        if not PyBytes_Check(name) or not PyBytes_Check(value):
-            raise TypeError("each header must be a pair of bytes")
-        copy_pair = type(item) is not tuple and type(item) is not NeverIndexedHeader
-        if deferred:
-            # Queued fields must not finalize subclasses inside native callbacks.
-            if type(name) is not bytes:
-                name = PyBytes_FromStringAndSize(
-                    PyBytes_AS_STRING(name), PyBytes_GET_SIZE(name),
-                )
-                copy_pair = True
-            if type(value) is not bytes:
-                value = PyBytes_FromStringAndSize(
-                    PyBytes_AS_STRING(value), PyBytes_GET_SIZE(value),
-                )
-                copy_pair = True
-        if copy_pair:
-            if isinstance(item, NeverIndexedHeader):
-                item = NeverIndexedHeader(name, value)
-            else:
-                item = (name, value)
-        result.append(item)
+        result.append(_freeze_header(item, deferred))
     return result
 
 
-cdef _nghttp2.nghttp2_nv *_make_headers(
-    list headers,
-    size_t count,
-) except NULL:
+cdef _nghttp2.nghttp2_nv *_make_headers(list headers) except NULL:
     """Borrow field bytes held by the caller-owned snapshot through submit."""
     cdef _nghttp2.nghttp2_nv *native = NULL
-    cdef size_t index
+    cdef size_t index, count = len(headers)
     cdef object header, name, value
-    cdef bint never_indexed
 
     # Cython uses NULL as this function's exception sentinel, so allocate one
     # unused entry for an empty sequence rather than returning an ambiguous NULL.
@@ -1254,31 +1249,19 @@ cdef _nghttp2.nghttp2_nv *_make_headers(
         raise MemoryError()
     try:
         for index in range(count):
-            header = headers[index]
-            try:
-                name, value = header
-            except (TypeError, ValueError):
-                raise TypeError("each header must be a pair of bytes") from None
-            if not PyBytes_Check(name) or not PyBytes_Check(value):
-                raise TypeError("each header must be a pair of bytes")
-            # isinstance() on a plain tuple falls back to a __class__ lookup.
-            never_indexed = type(header) is NeverIndexedHeader or (
-                type(header) is not tuple
-                and isinstance(header, NeverIndexedHeader)
-            )
-            # Custom pairs can yield fresh bytes unrelated to their storage.
-            if type(header) is not tuple and type(header) is not NeverIndexedHeader:
-                headers[index] = (
-                    NeverIndexedHeader(name, value)
-                    if never_indexed
-                    else (name, value)
-                )
+            header = _freeze_header(headers[index], False)
+            # The snapshot keeps the frozen pair, and so its bytes, alive.
+            headers[index] = header
+            name = (<tuple>header)[0]
+            value = (<tuple>header)[1]
             native[index].name = <uint8_t *>PyBytes_AS_STRING(name)
             native[index].value = <uint8_t *>PyBytes_AS_STRING(value)
             native[index].namelen = PyBytes_GET_SIZE(name)
             native[index].valuelen = PyBytes_GET_SIZE(value)
             native[index].flags = (
-                _nghttp2.NGHTTP2_NV_FLAG_NO_INDEX if never_indexed else 0
+                _nghttp2.NGHTTP2_NV_FLAG_NO_INDEX
+                if type(header) is NeverIndexedHeader
+                else 0
             )
     except BaseException:
         free(native)
@@ -1308,6 +1291,11 @@ cdef list _normalize_settings(object settings):
             raise ValueError("setting identifiers or values are out of range")
         result.append((key, value))
     return result
+
+
+cdef inline bint _enables_extensible_priority(list entries):
+    """Return whether validated SETTINGS entries enable RFC 9218 priorities."""
+    return (_nghttp2.NGHTTP2_SETTINGS_NO_RFC7540_PRIORITIES, 1) in entries
 
 
 cdef _nghttp2.nghttp2_settings_entry *_make_settings(list entries) except NULL:
@@ -1405,6 +1393,14 @@ cdef Py_ssize_t _nonnegative_size(object value, str name) except -1:
     if overflow or <size_t>result > ((<size_t>-1) >> 1):
         raise ValueError(f"{name} is too large for this platform")
     return <Py_ssize_t>result
+
+
+cdef inline bint _stream_exists(
+    _nghttp2.nghttp2_session *session,
+    int32_t stream_id,
+):
+    """Return whether libnghttp2 tracks the stream as neither idle nor closed."""
+    return _nghttp2.nghttp2_session_get_stream_local_close(session, stream_id) >= 0
 
 
 cdef dict _settings_snapshot(_nghttp2.nghttp2_session *session, bint local):
@@ -1612,18 +1608,23 @@ cdef int _send_body(
     try:
         # No padding callback is installed; _read_body only uses NO_COPY
         # when the whole frame fits the remaining output limit.
-        if frame.data.padlen or 0 <= connection._output_remaining < length + 9:
+        if (
+            frame.data.padlen
+            or 0 <= connection._output_remaining < length + _FRAME_HEADER_LENGTH
+        ):
             raise InternalError("unexpected DATA output mode")
         body = connection._bodies[frame.hd.stream_id]
-        if length > ((<size_t>-1) >> 1) - 9:
+        if length > ((<size_t>-1) >> 1) - _FRAME_HEADER_LENGTH:
             raise MemoryError("outbound data is too large")
-        destination = _reserve_output(connection, length + 9)
-        memcpy(destination, frame_header, 9)
-        copied = _copy_body(connection, body, destination + 9, length)
+        destination = _reserve_output(connection, length + _FRAME_HEADER_LENGTH)
+        memcpy(destination, frame_header, _FRAME_HEADER_LENGTH)
+        copied = _copy_body(
+            connection, body, destination + _FRAME_HEADER_LENGTH, length,
+        )
         if copied != length:
             raise InternalError("DATA source did not provide the prepared body")
         if connection._output_remaining >= 0:
-            connection._output_remaining -= length + 9
+            connection._output_remaining -= length + _FRAME_HEADER_LENGTH
         return 0
     except BaseException as error:
         return _callback_failed(connection, error)
@@ -1691,7 +1692,7 @@ cdef _nghttp2.nghttp2_ssize _read_body(
         copied = min(length, body.queued_size)
         if (
             connection._output_remaining < 0
-            or copied + 9 <= <size_t>connection._output_remaining
+            or copied + _FRAME_HEADER_LENGTH <= <size_t>connection._output_remaining
         ):
             # The NO_COPY callback must accept a complete frame atomically.
             complete = body.ended and copied == body.queued_size
@@ -1704,7 +1705,7 @@ cdef _nghttp2.nghttp2_ssize _read_body(
                 data_flags[0] |= _nghttp2.NGHTTP2_DATA_FLAG_EOF
             else:
                 trailers = body.trailers
-                native_headers = _make_headers(trailers, len(trailers))
+                native_headers = _make_headers(trailers)
                 try:
                     result = _nghttp2.nghttp2_submit_trailer(
                         session, stream_id, native_headers, len(trailers),
@@ -1759,6 +1760,7 @@ cdef int _header(
     cdef object header
 
     try:
+        # RFC 7541 section 4.1: each field costs 32 octets beyond its bytes.
         connection._current_header_size += name_length + value_length + 32
         if (
             connection._current_header_size
@@ -1984,6 +1986,9 @@ cdef inline void _reset_received(
     const _nghttp2.nghttp2_frame *frame,
 ):
     """Publish the peer's stream reset."""
+    # libnghttp2 also reports a reset of a stream that has already closed.
+    if not _stream_exists(connection._session, frame.hd.stream_id):
+        return
     connection._events.append(StreamReset(
         frame.hd.stream_id,
         frame.rst_stream.error_code,
@@ -2017,17 +2022,25 @@ cdef inline void _window_update_received(
     ))
 
 
-cdef inline void _goaway_received(
+cdef inline void _record_close_reason(
     Connection connection,
     const _nghttp2.nghttp2_frame *frame,
 ):
-    """Publish the peer's connection shutdown notice."""
+    """Keep the latest GOAWAY reason for the final ConnectionClosed."""
     connection._closing = True
     connection._close_error_code = frame.goaway.error_code
     connection._close_debug_data = PyBytes_FromStringAndSize(
         <const char *>frame.goaway.opaque_data,
         frame.goaway.opaque_data_len,
     )
+
+
+cdef inline void _goaway_received(
+    Connection connection,
+    const _nghttp2.nghttp2_frame *frame,
+):
+    """Publish the peer's connection shutdown notice."""
+    _record_close_reason(connection, frame)
     connection._events.append(GoAwayReceived(
         frame.goaway.last_stream_id,
         frame.goaway.error_code,
@@ -2085,6 +2098,10 @@ cdef inline void _priority_update_received(
         <_nghttp2.nghttp2_ext_priority_update *>frame.ext.payload
     )
 
+    # libnghttp2 also reports updates for closed streams, and stores updates
+    # for streams not yet opened, applying them when the stream opens.
+    if not _stream_exists(connection._session, priority_update.stream_id):
+        return
     connection._events.append(PriorityUpdateReceived(
         priority_update.stream_id,
         PyBytes_FromStringAndSize(
@@ -2170,17 +2187,17 @@ cdef int _frame_sent(
     cdef Connection connection = <Connection>user_data
     cdef object error_code
     cdef int result
-    cdef bint ends_stream = (
+    cdef bint submit_reset = (
         connection._deferred_resets
         and frame.hd.flags & _nghttp2.NGHTTP2_FLAG_END_STREAM
         and frame.hd.type in (_nghttp2.NGHTTP2_DATA, _nghttp2.NGHTTP2_HEADERS)
     )
 
-    if not ends_stream and frame.hd.type != _nghttp2.NGHTTP2_GOAWAY:
+    if not submit_reset and frame.hd.type != _nghttp2.NGHTTP2_GOAWAY:
         return 0
 
     try:
-        if ends_stream:
+        if submit_reset:
             error_code = connection._deferred_resets.pop(
                 frame.hd.stream_id, None,
             )
@@ -2197,12 +2214,7 @@ cdef int _frame_sent(
                     _raise_nghttp2_error(result)
             return 0
 
-        connection._closing = True
-        connection._close_error_code = frame.goaway.error_code
-        connection._close_debug_data = PyBytes_FromStringAndSize(
-            <const char *>frame.goaway.opaque_data,
-            frame.goaway.opaque_data_len,
-        )
+        _record_close_reason(connection, frame)
         return 0
     except BaseException as error:
         return _callback_failed(connection, error)
@@ -2227,7 +2239,9 @@ cdef int _frame_not_sent(
         else:
             return 0
 
-        if error_code in (
+        # A promised stream closes because its parent or the session did, so
+        # only it needs the reason; HEADERS report it through error_code.
+        if frame.hd.type == _nghttp2.NGHTTP2_HEADERS and error_code in (
             _nghttp2.NGHTTP2_ERR_STREAM_CLOSED,
             _nghttp2.NGHTTP2_ERR_STREAM_CLOSING,
             _nghttp2.NGHTTP2_ERR_STREAM_SHUT_WR,
@@ -2252,11 +2266,8 @@ cdef int _frame_not_sent(
                 stream_id,
                 _nghttp2.NGHTTP2_INTERNAL_ERROR,
             )
-            if result < 0 and result not in (
-                _nghttp2.NGHTTP2_ERR_STREAM_CLOSED,
-                _nghttp2.NGHTTP2_ERR_STREAM_CLOSING,
-                _nghttp2.NGHTTP2_ERR_SESSION_CLOSING,
-            ):
+            # libnghttp2 fails this only for stream 0 or out of memory.
+            if result < 0:
                 raise _nghttp2_error(result)
         return 0
     except BaseException as error:

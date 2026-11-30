@@ -1,7 +1,6 @@
 ---
 title: 连接
 description: HTTP/2 连接对象和 h2c 设置辅助函数。
-source_commit: 96c18ac
 ---
 
 # 连接

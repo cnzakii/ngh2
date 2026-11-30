@@ -1,7 +1,6 @@
 ---
 title: 概览
 description: 快速的 Sans-I/O HTTP/2 Python 库，基于 libnghttp2。
-source_commit: 96c18ac
 hide:
   - navigation
   - toc

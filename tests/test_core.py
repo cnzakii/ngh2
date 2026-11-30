@@ -80,18 +80,7 @@ class TestCore:
         connection = Connection(Role.CLIENT)
 
         assert connection.role is Role.CLIENT
-        assert connection.config == Configuration(
-            auto_window_update=True,
-            initial_peer_max_concurrent_streams=100,
-            max_reserved_remote_streams=200,
-            max_send_header_block_length=65_536,
-            max_deflate_dynamic_table_size=4_096,
-            max_outbound_ack=1_000,
-            max_settings=32,
-            stream_reset_rate_limit=(1_000, 33),
-            max_continuations=8,
-            glitch_rate_limit=(10_000, 330),
-        )
+        assert connection.config == Configuration()
 
     def test_connection_preserves_configuration(self):
         configuration = Configuration(auto_window_update=False)

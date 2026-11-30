@@ -1,7 +1,6 @@
 ---
 title: 完整的消息
 description: 发送请求主体和响应主体、尾部字段和信息响应，显式结束一个流，并取消另一个流。
-source_commit: 96c18ac
 ---
 
 # 收发完整的 HTTP 消息
@@ -102,6 +101,6 @@ client observed CANCEL on stream 3
 
 ## 下一步 {#next-steps}
 
-- [驱动 asyncio 客户端](../guides/client.md)和[用 asyncio 提供服务](../guides/server.md)：在 TLS 上运行这些交换。
+- [驱动 asyncio 客户端](../guides/client.md)和[用 asyncio 搭建服务器](../guides/server.md)：在 TLS 上运行这些交换。
 - [管理流量控制和背压（backpressure）](../guides/flow-control.md)：处理无法一次放入队列的大主体。
 - 每个 `send_*()` 方法见[连接参考](../reference/connection.md)。

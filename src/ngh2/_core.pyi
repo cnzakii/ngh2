@@ -84,9 +84,15 @@ class Connection:
             head_request: Whether the upgraded request used the HEAD method.
 
         Raises:
-            ConnectionStateError: If the connection was already initiated or failed.
+            ConnectionStateError: If the connection was already initiated or
+                failed, or if submitting ``local_settings`` fails after the
+                upgrade, which leaves the connection failed.
             TypeError: If an argument has the wrong type.
-            ValueError: If the settings payload is malformed.
+            ValueError: If the settings payload cannot be decoded, a client
+                passes ``local_settings``, or ``local_settings`` exceed the
+                configured entry limit. A payload that decodes to an invalid
+                setting value does not raise; the connection then ends with
+                GOAWAY.
         """
     def receive_data(self, data: bytes | bytearray | memoryview) -> None:
         """Process bytes received from the peer.
@@ -97,11 +103,11 @@ class Connection:
         the connection.
 
         Args:
-            data: A contiguous bytes-like object.
+            data: Any object supporting the buffer protocol.
 
         Raises:
             ConnectionStateError: If the connection is not active or has failed.
-            TypeError: If ``data`` is not bytes-like.
+            TypeError: If ``data`` does not support the buffer protocol.
             BufferError: If ``data`` is not contiguous.
             ConnectionProtocolError: If peer input fatally violates HTTP/2.
             DenialOfServiceError: If peer input exceeds a resource limit.
@@ -151,9 +157,10 @@ class Connection:
             The stream identifier allocated by the HTTP/2 state machine.
 
         Raises:
-            ConnectionStateError: If the connection is not active or is a server.
-            ConnectionClosingError: If a new request cannot be created.
-            NoAvailableStreamIDError: If stream identifiers are exhausted.
+            ConnectionStateError: If the connection is not active, is a
+                server, or already has 5,000 frames waiting to be sent.
+            ConnectionClosingError: If GOAWAY, shutdown or exhausted stream
+                identifiers prevent a new request.
             TypeError: If headers or ``end_stream`` have invalid types.
         """
     def send_response(
@@ -177,6 +184,7 @@ class Connection:
             StreamStateError: If a final response is already pending.
             StreamUnavailableError: If the stream cannot accept a response.
             TypeError: If headers, ``stream_id``, or ``end_stream`` are invalid.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def send_informational_response(
         self,
@@ -196,6 +204,7 @@ class Connection:
             StreamStateError: If a final response is already pending.
             StreamUnavailableError: If the stream no longer exists.
             TypeError: If headers or ``stream_id`` are invalid.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def send_trailers(self, stream_id: int, headers: Iterable[Header]) -> None:
         """Queue trailers after all queued stream body bytes.
@@ -210,6 +219,7 @@ class Connection:
             ConnectionStateError: If the connection is not active.
             StreamStateError: If the stream has no open body or was ended.
             TypeError: If headers or ``stream_id`` are invalid.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def send_push_promise(
         self,
@@ -227,9 +237,11 @@ class Connection:
             The reserved promised stream identifier.
 
         Raises:
-            ConnectionStateError: If the connection is not active or is a client.
+            ConnectionStateError: If the connection is not active, is a
+                client, or already has 5,000 frames waiting to be sent.
             StreamUnavailableError: If the associated stream is unavailable.
             TypeError: If headers or ``stream_id`` are invalid.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def send_data(
         self,
@@ -249,7 +261,8 @@ class Connection:
         Raises:
             ConnectionStateError: If the connection is not active.
             StreamStateError: If the stream has no open body or already ended.
-            TypeError: If ``data`` is not bytes-like.
+            TypeError: If ``data`` is not bytes, bytearray or memoryview.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def end_stream(self, stream_id: int) -> None:
         """End a stream after all queued body bytes are consumed.
@@ -260,6 +273,7 @@ class Connection:
         Raises:
             ConnectionStateError: If the connection is not active.
             StreamStateError: If the stream has no open body.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def reset_stream(
         self,
@@ -304,7 +318,9 @@ class Connection:
             TypeError: If settings are not an integer mapping.
             ValueError: If values are invalid or the mapping is too large.
         """
-    def send_ping(self, opaque_data: bytes = ...) -> None:
+    def send_ping(
+        self, opaque_data: bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00"
+    ) -> None:
         """Queue a PING frame with an eight-byte payload.
 
         Args:
@@ -378,8 +394,9 @@ class Connection:
             ConnectionStateError: If the connection is not active or automatic
                 receive-window updates are enabled.
             TypeError: If ``amount`` or ``stream_id`` is not an integer.
-            ValueError: If ``amount`` exceeds outstanding received data.
-            StreamUnavailableError: If the stream cannot be acknowledged.
+            ValueError: If ``stream_id`` is outside its wire range, or ``amount``
+                exceeds the bytes received on the stream and not yet consumed, including
+                on a stream that delivered none.
         """
     def set_local_window_size(
         self,
@@ -413,13 +430,14 @@ class Connection:
                 bytes subclasses.
 
         Returns:
-            ``True`` when queued, or ``False`` after the peer has explicitly
-            disabled extensible priority.
+            ``True`` when queued, or ``False`` once the peer's SETTINGS have not
+            enabled extensible priority by sending ``NO_RFC7540_PRIORITIES=1``.
 
         Raises:
             ConnectionStateError: If the connection is not active or is a server.
             TypeError: If ``field_value`` is not bytes.
-            ValueError: If the payload cannot fit in an HTTP/2 frame.
+            ValueError: If ``stream_id`` is outside its wire range, or the payload
+                cannot fit in an HTTP/2 frame.
         """
     def set_stream_priority(
         self,
@@ -443,7 +461,8 @@ class Connection:
             ConnectionStateError: If the connection is not active or is a client.
             StreamUnavailableError: If the stream does not exist.
             TypeError: If ``priority`` is not a ``Priority``.
-            ValueError: If urgency is negative or does not fit 32 bits.
+            ValueError: If ``stream_id`` is outside its wire range, or urgency is
+                negative or does not fit 32 bits.
         """
     def get_stream_priority(self, stream_id: int) -> Priority | None:
         """Return RFC 9218 priority for a server stream.
@@ -457,6 +476,7 @@ class Connection:
         Raises:
             ConnectionStateError: If the connection is not active or is a client.
             StreamUnavailableError: If the stream does not exist.
+            ValueError: If ``stream_id`` is outside its wire range.
         """
     def send_alt_svc(
         self,
@@ -477,7 +497,8 @@ class Connection:
         Raises:
             ConnectionStateError: If the connection is not active or is a client.
             TypeError: If byte fields or ``stream_id`` have wrong types.
-            ValueError: If origin and stream scope are inconsistent.
+            ValueError: If ``stream_id`` is outside its wire range, or origin and stream
+                scope are inconsistent.
         """
     def send_origins(self, origins: Iterable[bytes]) -> None:
         """Queue an RFC 8336 ORIGIN frame from a server.
@@ -525,7 +546,8 @@ class Connection:
         """Whether a client request can currently be submitted.
 
         Returns:
-            ``False`` after peer GOAWAY, shutdown, or ID exhaustion.
+            ``False`` after peer GOAWAY, shutdown, or ID exhaustion, and while
+            5,000 frames are waiting to be sent.
 
         Raises:
             ConnectionStateError: If the connection is not active.
@@ -578,8 +600,8 @@ class Connection:
     def local_settings(self) -> dict[Setting, int]:
         """Return local SETTINGS values acknowledged by the peer.
 
-        Before acknowledgement, ``NO_RFC7540_PRIORITIES`` is ``0xFFFFFFFF``
-        to represent an unknown value.
+        ``NO_RFC7540_PRIORITIES`` is ``0xFFFFFFFF``, an unknown value, until
+        the peer acknowledges SETTINGS that include it.
 
         Returns:
             A new mapping containing known setting identifiers and values.

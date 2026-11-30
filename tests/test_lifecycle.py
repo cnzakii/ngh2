@@ -191,6 +191,41 @@ def test_reset_after_end_stream_waits_for_flow_control(
     assert isinstance(closed, StreamClosed)
 
 
+def test_stream_calls_before_headers_are_sent_say_so(
+    handshake: Callable[[Connection, Connection], None],
+) -> None:
+    client = Connection(Role.CLIENT)
+    server = Connection(Role.SERVER)
+    handshake(client, server)
+    stream_id = client.send_request(REQUEST_HEADERS)
+
+    with pytest.raises(StreamUnavailableError, match="not been sent yet"):
+        client.local_window_size(stream_id)
+    with pytest.raises(StreamUnavailableError, match="does not exist"):
+        client.local_window_size(stream_id + 2)
+    client.data_to_send()
+    assert client.local_window_size(stream_id) == 65_535
+
+
+def test_reset_after_stream_closed_publishes_no_event(
+    handshake: Callable[[Connection, Connection], None],
+) -> None:
+    client = Connection(Role.CLIENT)
+    server = Connection(Role.SERVER)
+    handshake(client, server)
+    stream_id = client.send_request(REQUEST_HEADERS, end_stream=True)
+    server.receive_data(client.data_to_send())
+    server.send_response(stream_id, [(b":status", b"204")], end_stream=True)
+    client.receive_data(server.data_to_send())
+    assert isinstance(client.events()[-1], StreamClosed)
+
+    # RFC 9113 section 5.1: a peer may send RST_STREAM on a closed stream.
+    reset = b"\x00\x00\x04\x03\x00" + stream_id.to_bytes(4, "big") + bytes(4)
+    client.receive_data(reset)
+
+    assert client.events() == []
+
+
 def test_reset_after_end_stream_is_skipped_when_the_peer_ended_first(
     handshake: Callable[[Connection, Connection], None],
 ) -> None:

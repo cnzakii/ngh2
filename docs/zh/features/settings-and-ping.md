@@ -1,7 +1,6 @@
 ---
 title: SETTINGS、PING 与状态
 description: 修改 HTTP/2 设置，利用 PING 确认，读取连接状态，并把输出限制在传输能接受的范围内。
-source_commit: 96c18ac
 ---
 
 # 控制和检查连接

@@ -144,6 +144,8 @@ class DataReceived(Event):
 class StreamReset(Event):
     """The peer sent RST_STREAM for a stream.
 
+    A reset that arrives after the stream has closed publishes no event.
+
     Attributes:
         stream_id: Reset stream.
         error_code: Wire error code supplied by the peer, as an ``ErrorCode``
@@ -276,6 +278,7 @@ class ConnectionClosed(Event):
 
     When this event is produced by ``Connection.data_to_send()``, the caller
     must write the bytes returned by that call before closing its transport.
+    It also ends every stream still open, which gets no ``StreamClosed``.
 
     Attributes:
         error_code: Final HTTP/2 shutdown reason, as an ``ErrorCode``
@@ -328,7 +331,11 @@ class OriginReceived(Event):
     def origins(self) -> tuple[bytes, ...]: ...
 
 class PriorityUpdateReceived(Event):
-    """An RFC 9218 priority field value was received for a stream.
+    """An RFC 9218 priority field value was received for an open stream.
+
+    An update for a closed stream publishes no event. An update for a stream
+    the client has not opened yet publishes none either; it applies once the
+    stream opens.
 
     Attributes:
         prioritized_stream_id: Stream targeted by the update.

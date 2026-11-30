@@ -128,6 +128,15 @@ def test_receive_data_accepts_contiguous_buffers(
     assert server.events()
 
 
+def test_receive_data_rejects_non_contiguous_buffers() -> None:
+    server = Connection(Role.SERVER)
+    server.initiate_connection()
+
+    with pytest.raises(BufferError):
+        server.receive_data(memoryview(b"PRI * HTTP/2.0")[::2])
+    assert server.events() == []
+
+
 def test_send_data_takes_ownership_of_mutable_input(
     handshake: Callable[[Connection, Connection], None],
 ) -> None:

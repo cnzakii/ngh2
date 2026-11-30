@@ -42,7 +42,9 @@ agent needs beyond them.
   copy what must outlive that. Data handed to libnghttp2 stays alive until
   libnghttp2 is done with it.
 - Build lists in Cython with loops, not comprehensions: Cython 3.3 releases
-  a comprehension's item twice when appending it fails.
+  a comprehension's item twice when appending it fails
+  ([cython#8162](https://github.com/cython/cython/issues/8162)). A generator
+  passed to `str.join()` compiles to one too.
 - Ruff and ty do not check Cython: binding changes must also pass
   `cython-lint`, compile, and run the relevant tests.
 

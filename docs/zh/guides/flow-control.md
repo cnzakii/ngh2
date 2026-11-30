@@ -1,7 +1,6 @@
 ---
 title: 流量控制与背压
 description: 限制放入队列的主体，消费数据之后才释放 HTTP/2 接收容量，并遵从传输的背压。
-source_commit: 96c18ac
 ---
 
 # 管理流量控制与背压

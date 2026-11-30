@@ -1,7 +1,6 @@
 ---
 title: 概览
 description: ngh2 的公开 Python API，按任务组织。
-source_commit: 96c18ac
 ---
 
 # API 参考

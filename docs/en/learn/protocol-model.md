@@ -117,8 +117,9 @@ Events from every stream arrive in one list from `events()`. The client uses
 - `ResponseReceived` starts a response.
 - `DataReceived` carries one DATA frame of its body. A body can arrive in any
   number of these events, so the client appends each chunk.
-- `StreamClosed` ends the stream. It is the one event every stream gets last,
-  however it ends, so it is where per-stream state is released.
+- `StreamClosed` ends the stream. It is the last event a stream gets, so it
+  is where per-stream state is released. When the whole connection ends
+  first, `ConnectionClosed` ends every stream still open instead.
 
 `StreamClosed` also says whether the stream ended well. `error_code` is the
 HTTP/2 error code that ended it, `NO_ERROR` for a normal close. `local_error`
@@ -160,8 +161,9 @@ shows.
   `data_to_send()` after every input.
 - One connection carries many streams; route every stream event by
   `event.stream_id`.
-- `StreamClosed` is the last event of every stream: check `local_error` and
-  `error_code`, then release the stream's state.
+- `StreamClosed` is the last event of a stream: check `local_error` and
+  `error_code`, then release the stream's state. `ConnectionClosed` ends any
+  stream still open.
 
 ## Next steps
 

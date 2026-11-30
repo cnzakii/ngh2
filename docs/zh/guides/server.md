@@ -1,7 +1,6 @@
 ---
 title: 用 asyncio 搭建服务器
 description: 通过 asyncio TLS 接受 HTTP/2，为每个套接字创建独立的服务器 Connection，并在请求完整后再响应。
-source_commit: 96c18ac
 ---
 
 # 用 asyncio 搭建服务器

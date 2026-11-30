@@ -1,7 +1,6 @@
 ---
 title: 处理事件
 description: ngh2 的每个事件、它的作用范围，以及通常随之采取的操作。
-source_commit: 96c18ac
 ---
 
 # 处理事件
@@ -45,7 +44,7 @@ match event:
 | `StreamReset` | 对端用 RST_STREAM 结束了一个流 | 让该流失败或取消它；其他流继续运行 |
 | `StreamClosed` | 流已结束 | 发布它的结果或失败，并释放它的状态，只做一次 |
 
-请求、响应和数据事件上的 `end_stream` 描述的是对端的发送方向。无论流以何种方式结束，结束它的都是 `StreamClosed` 事件。它的几个字段要结合起来读：
+请求、响应和数据事件上的 `end_stream` 描述的是对端的发送方向。无论流以何种方式结束，`StreamClosed` 都是它的最后一个事件，除非连接先结束：这时 `ConnectionClosed` 结束所有仍打开的流，不会再为每个流产生 `StreamClosed`。它的几个字段要结合起来读：
 
 ```python
 if isinstance(event, ngh2.StreamClosed):

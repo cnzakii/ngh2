@@ -1,7 +1,6 @@
 ---
 title: 错误与关闭
 description: 区分异常与对端事件，在合适的范围内恢复，限制不可信的输入，并优雅地关闭连接。
-source_commit: 96c18ac
 ---
 
 # 处理错误与关闭
@@ -13,7 +12,7 @@ source_commit: 96c18ac
 | 情况 | 你得到的是 | 仍然可用的部分 |
 | --- | --- | --- |
 | 参数或操作在放入队列之前就被拒绝 | `TypeError`、`ValueError` 或 `NGH2Error` 子类之类的异常 | 连接，除非异常另有说明 |
-| 对端输入无法安全处理，或者超出了配置的限制 | `receive_data()` 抛出的 `ConnectionProtocolError` 或 `DenialOfServiceError` | 都不可用：连接已失败，关闭它的传输 |
+| 对端输入无法安全处理，或者超出了会让连接失败的限制 | `receive_data()` 抛出的 `ConnectionProtocolError` 或 `DenialOfServiceError` | 都不可用：连接已失败，关闭它的传输 |
 | 连接级协议错误以最终 GOAWAY 结束 | 生成输出后出现 `ConnectionClosed` | 都不可用：写出最后的输出，然后关闭传输 |
 | 某个流无法接受某个操作 | `StreamStateError` 或其子类 | 其他流和连接 |
 | 对端重置了某个流 | `StreamReset`，随后是 `StreamClosed` | 其他流和连接 |
@@ -32,9 +31,9 @@ source_commit: 96c18ac
 | `NGH2Error` | ngh2 各种错误的基类 | 只在同一种兜底处理适用于所有情况的地方捕获它 |
 | `ConnectionStateError` | 调用太早、太晚、角色不对，或者发生在连接失败之后 | 修正调用顺序；接收时发生致命错误后，关闭传输并丢弃该对象 |
 | `ConnectionClosingError` | GOAWAY 或关闭过程禁止发起新请求 | 在新连接上发送 |
-| `NoAvailableStreamIDError` | 本端已没有可用的流 ID | 让连接排空，再打开新连接 |
+| `NoAvailableStreamIDError` | 推送承诺已没有可用的流 ID；请求遇到这种情况时得到的是 `ConnectionClosingError` | 让连接排空，再打开新连接 |
 | `StreamStateError` | 调用不符合该流的消息状态 | 修正该流或让它失败；其他流照常运行 |
-| `StreamUnavailableError` | 流已不存在，或者无法接受该调用 | 停止该流的工作并释放它的状态 |
+| `StreamUnavailableError` | 流已不存在，或者无法接受该调用，或者它的请求或推送承诺仍在队列中 | 流已关闭时，停止它的工作并释放它的状态；仍在队列中的流会在 `data_to_send()` 发出它的标头后打开 |
 | `PushDisabledError` | 对端的设置使一个已接受的推送承诺（push promise）失效 | 丢弃承诺流；它的父流照常运行 |
 | `ProtocolError` | 违反 HTTP/2 规则的各种错误的基类 | 查看具体的子类 |
 | `ConnectionProtocolError` | 对端输入在连接范围内违反了 HTTP/2 | 关闭失败的连接 |
@@ -56,7 +55,13 @@ config = ngh2.Configuration(
 connection = ngh2.Connection(ngh2.Role.SERVER, config)
 ```
 
-根据端点预期的流量来设置这些限制。收到的数据超出限制时会抛出 `DenialOfServiceError`，连接随之失败。
+根据端点预期的流量来设置这些限制。超出限制时，连接会以下列三种方式之一结束：
+
+| 限制 | 结果 |
+| --- | --- |
+| 解码后的标头大小或数量、CONTINUATION 帧、待发送的确认 | `receive_data()` 抛出 `DenialOfServiceError`，连接已失败 |
+| SETTINGS 条目、RST_STREAM 或可疑帧的速率 | 写出 GOAWAY 后得到 `ConnectionClosed`，错误码为 `ENHANCE_YOUR_CALM` 或 `INTERNAL_ERROR` |
+| 预留的推送流 | 超出的承诺流以 `CANCEL` 重置，连接继续工作 |
 
 ## 重置单个流 {#reset-one-stream}
 
@@ -66,7 +71,7 @@ connection = ngh2.Connection(ngh2.Role.SERVER, config)
 connection.reset_stream(stream_id, ngh2.ErrorCode.CANCEL)
 ```
 
-对端收到 `StreamReset`，随后双方都收到 `StreamClosed`。该流仍在队列中的标头节、主体和尾部字段（trailer）都会被丢弃。
+对端收到 `StreamReset`，随后双方都收到 `StreamClosed`。该流仍在队列中的标头节、主体和尾部字段（trailer）都会被丢弃。在下一次 `receive_data()` 之前，先写出 `data_to_send()` 的输出：RST_STREAM 发出之前，libnghttp2 仍把该流计入 `MAX_CONCURRENT_STREAMS`，如果对端在此期间结束了该流并打开另一个流，连接会以 `PROTOCOL_ERROR` 失败。
 
 服务器如果已经把完整的响应放入队列，又不需要请求主体的剩余部分，可以停止接收主体，同时保留响应：
 

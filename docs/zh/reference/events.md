@@ -1,7 +1,6 @@
 ---
 title: 事件
 description: HTTP/2 连接报告的事件，按所涉及的对象分组。
-source_commit: 96c18ac
 ---
 
 # 事件

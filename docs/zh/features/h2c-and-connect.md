@@ -1,7 +1,6 @@
 ---
 title: h2c 与扩展 CONNECT
 description: 在 HTTP/1.1 h2c 升级之后启动 ngh2，并协商 RFC 8441 扩展 CONNECT 流。
-source_commit: 96c18ac
 ---
 
 # 处理 h2c 与扩展 CONNECT

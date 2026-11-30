@@ -231,8 +231,7 @@ cdef extern from "nghttp2/nghttp2.h":
         NGHTTP2_ORIGIN
         NGHTTP2_PRIORITY_UPDATE
         NGHTTP2_HCAT_REQUEST
-        NGHTTP2_HCAT_RESPONSE
-        NGHTTP2_HCAT_PUSH_RESPONSE
+        NGHTTP2_SETTINGS_NO_RFC7540_PRIORITIES
 
     int nghttp2_session_callbacks_new(
         nghttp2_session_callbacks **callbacks_ptr,
@@ -302,6 +301,10 @@ cdef extern from "nghttp2/nghttp2.h":
         size_t val,
     )
     void nghttp2_option_set_max_outbound_ack(
+        nghttp2_option *option,
+        size_t val,
+    )
+    void nghttp2_option_set_max_outbound_queue_size(
         nghttp2_option *option,
         size_t val,
     )
@@ -380,6 +383,7 @@ cdef extern from "nghttp2/nghttp2.h":
     int nghttp2_session_want_write(nghttp2_session *)
     uint32_t nghttp2_session_get_next_stream_id(nghttp2_session *)
     int nghttp2_session_check_request_allowed(nghttp2_session *)
+    size_t nghttp2_session_get_outbound_queue_size(nghttp2_session *)
     int32_t nghttp2_session_get_last_proc_stream_id(nghttp2_session *)
     int nghttp2_submit_shutdown_notice(nghttp2_session *)
     int nghttp2_session_terminate_session(nghttp2_session *, uint32_t)

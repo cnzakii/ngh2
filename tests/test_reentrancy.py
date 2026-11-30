@@ -30,13 +30,6 @@ def fail_connection(connection: Connection) -> None:
         connection.receive_data(b"x" * 24)
 
 
-@pytest.fixture
-def server() -> Connection:
-    connection = Connection(Role.SERVER, Configuration(auto_window_update=False))
-    connection.initiate_connection()
-    return connection
-
-
 @pytest.mark.parametrize(
     "invoke",
     [
@@ -87,39 +80,39 @@ def server() -> Connection:
     ],
 )
 def test_integer_conversion_cannot_leave_a_stale_native_session(
-    server: Connection,
+    manual_server: Connection,
     invoke: Callable[[Connection, int], object],
 ) -> None:
     class StreamID:
         def __index__(self) -> int:
-            fail_connection(server)
+            fail_connection(manual_server)
             return 1
 
     with pytest.raises(ConnectionStateError, match="no longer usable"):
-        invoke(server, cast(int, StreamID()))
+        invoke(manual_server, cast(int, StreamID()))
 
 
 def test_origin_iterator_cannot_leave_a_stale_native_session(
-    server: Connection,
+    manual_server: Connection,
 ) -> None:
     def origins() -> Iterator[bytes]:
-        fail_connection(server)
+        fail_connection(manual_server)
         yield b"https://example.test"
 
     with pytest.raises(ConnectionStateError, match="no longer usable"):
-        server.send_origins(origins())
+        manual_server.send_origins(origins())
 
 
 def test_settings_mapping_cannot_leave_a_stale_native_session(
-    server: Connection,
+    manual_server: Connection,
 ) -> None:
     class Settings(dict[int, int]):
         def items(self):
-            fail_connection(server)
+            fail_connection(manual_server)
             return super().items()
 
     with pytest.raises(ConnectionStateError, match="no longer usable"):
-        server.update_settings(Settings())
+        manual_server.update_settings(Settings())
 
 
 def test_priority_flag_conversion_cannot_leave_a_stale_native_session() -> None:

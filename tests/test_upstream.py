@@ -16,7 +16,6 @@ from ngh2 import (
     OriginReceived,
     Priority,
     PriorityUpdateReceived,
-    Role,
     Setting,
 )
 
@@ -27,24 +26,11 @@ REQUEST = [
     (b":path", b"/"),
 ]
 PRIORITIES = {Setting.NO_RFC7540_PRIORITIES: 1}
+Connect = Callable[..., tuple[Connection, Connection]]
 
 
 def upstream(reason: str) -> pytest.MarkDecorator:
     return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
-
-
-def handshake(
-    settings: dict[Setting, int] | None = None,
-) -> tuple[Connection, Connection]:
-    client, server = Connection(Role.CLIENT), Connection(Role.SERVER)
-    client.initiate_connection(settings)
-    server.initiate_connection(settings)
-    for _ in range(2):
-        server.receive_data(client.data_to_send())
-        client.receive_data(server.data_to_send())
-    client.events()
-    server.events()
-    return client, server
 
 
 def frame(frame_type: int, flags: int, payload: bytes) -> bytes:
@@ -83,8 +69,10 @@ def rejects(call: Callable[[], object]) -> bool:
 
 
 @upstream("PRIORITY on stream 0 is ignored; RFC 9113 section 6.3")
-def test_priority_frame_on_stream_zero_is_a_connection_error() -> None:
-    _, server = handshake()
+def test_priority_frame_on_stream_zero_is_a_connection_error(
+    connected: Connect,
+) -> None:
+    _, server = connected()
 
     server.receive_data(frame(0x2, 0, bytes(5)))
 
@@ -92,8 +80,10 @@ def test_priority_frame_on_stream_zero_is_a_connection_error() -> None:
 
 
 @upstream("PRIORITY_UPDATE for stream 0 is accepted; RFC 9218 section 7.1")
-def test_priority_update_for_stream_zero_is_a_connection_error() -> None:
-    _, server = handshake(PRIORITIES)
+def test_priority_update_for_stream_zero_is_a_connection_error(
+    connected: Connect,
+) -> None:
+    _, server = connected(PRIORITIES)
 
     server.receive_data(frame(0x10, 0, bytes(4) + b"u=1"))
 
@@ -102,8 +92,8 @@ def test_priority_update_for_stream_zero_is_a_connection_error() -> None:
 
 
 @upstream("queued GOAWAY frames can raise last_stream_id; RFC 9113 section 6.8")
-def test_goaway_never_raises_the_last_stream_id() -> None:
-    client, server = handshake()
+def test_goaway_never_raises_the_last_stream_id(connected: Connect) -> None:
+    client, server = connected()
     for _ in range(2):
         client.send_request(REQUEST, end_stream=True)
     server.receive_data(client.data_to_send())
@@ -116,15 +106,15 @@ def test_goaway_never_raises_the_last_stream_id() -> None:
 
 
 @upstream("a server may queue ENABLE_PUSH=1; RFC 9113 section 6.5.2")
-def test_server_cannot_enable_push() -> None:
-    _, server = handshake()
+def test_server_cannot_enable_push(connected: Connect) -> None:
+    _, server = connected()
 
     assert rejects(lambda: server.update_settings({Setting.ENABLE_PUSH: 1}))
 
 
 @upstream("extended CONNECT can be withdrawn; RFC 8441 section 3")
-def test_extended_connect_cannot_be_withdrawn() -> None:
-    _, server = handshake({Setting.ENABLE_CONNECT_PROTOCOL: 1})
+def test_extended_connect_cannot_be_withdrawn(connected: Connect) -> None:
+    _, server = connected({Setting.ENABLE_CONNECT_PROTOCOL: 1})
 
     assert rejects(
         lambda: server.update_settings({Setting.ENABLE_CONNECT_PROTOCOL: 0}),
@@ -133,8 +123,8 @@ def test_extended_connect_cannot_be_withdrawn() -> None:
 
 @upstream("ORIGIN flag handling is inverted; RFC 8336 section 2.2")
 @pytest.mark.parametrize(("flags", "processed"), [(0x01, False), (0x10, True)])
-def test_origin_flags(flags: int, processed: bool) -> None:
-    client, _ = handshake()
+def test_origin_flags(connected: Connect, flags: int, processed: bool) -> None:
+    client, _ = connected()
     origin = b"https://example.test"
 
     client.receive_data(frame(0xC, flags, len(origin).to_bytes(2, "big") + origin))
@@ -143,16 +133,36 @@ def test_origin_flags(flags: int, processed: bool) -> None:
     assert received is processed
 
 
+@upstream("a stream with an unsent RST_STREAM still counts; RFC 9113 section 5.1.2")
+def test_closed_stream_with_an_unsent_reset_frees_its_concurrency_slot(
+    connected: Connect,
+) -> None:
+    client, server = connected({Setting.MAX_CONCURRENT_STREAMS: 1})
+    stream_id = client.send_request(REQUEST)
+    server.receive_data(client.data_to_send())
+    server.send_response(stream_id, [(b":status", b"204")], end_stream=True)
+    client.receive_data(server.data_to_send())
+    server.reset_stream(stream_id, ErrorCode.NO_ERROR)
+
+    # The reset waits unsent while the client ends the stream and opens the next.
+    client.end_stream(stream_id)
+    client.send_request(REQUEST, end_stream=True)
+    server.receive_data(client.data_to_send())
+
+    assert closed_with(server) is None
+
+
 @upstream("one invalid priority parameter discards the field; RFC 9218 section 4")
 @pytest.mark.parametrize(
     ("field_value", "priority"),
     [(b"u=1, i=42", Priority(1)), (b"u=99, i", Priority(3, True))],
 )
 def test_invalid_priority_parameters_are_ignored_individually(
+    connected: Connect,
     field_value: bytes,
     priority: Priority,
 ) -> None:
-    client, server = handshake(PRIORITIES)
+    client, server = connected(PRIORITIES)
     stream_id = client.send_request(
         [*REQUEST, (b"priority", field_value)], end_stream=True
     )
