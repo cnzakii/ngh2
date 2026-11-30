@@ -1,7 +1,6 @@
 ---
 title: 许可证
 description: ngh2 许可证。
-source_commit: 96c18ac
 ---
 
 # 许可证

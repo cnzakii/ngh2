@@ -123,6 +123,30 @@ class TestResourceLimits:
         with pytest.raises(ConnectionStateError):
             server.receive_data(b"")
 
+    def test_queued_requests_stop_before_the_outbound_queue_limit(
+        self, handshake: Callable[[Connection, Connection], None]
+    ):
+        client = Connection(Role.CLIENT)
+        server = Connection(Role.SERVER)
+        handshake(client, server)
+        request = [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"example.test"),
+            (b":path", b"/"),
+        ]
+        for _ in range(5_000):
+            client.send_request(request, end_stream=True)
+
+        assert not client.can_send_request
+        with pytest.raises(ConnectionStateError, match="waiting to be sent"):
+            client.send_request(request, end_stream=True)
+        # Frames the peer provokes still fit while this side's queue is full.
+        server.send_ping(b"12345678")
+        client.receive_data(server.data_to_send())
+        server.receive_data(client.data_to_send())
+        assert client.can_send_request
+
     @pytest.mark.parametrize("limit", [3, IndexInteger(3)], ids=["int", "index"])
     def test_header_count_limit_fails_the_connection(
         self, handshake: Callable[[Connection, Connection], None], limit: int

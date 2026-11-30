@@ -1,7 +1,6 @@
 ---
 title: 配置
 description: 连接配置、角色和 SETTINGS 参数。
-source_commit: 96c18ac
 ---
 
 # 配置

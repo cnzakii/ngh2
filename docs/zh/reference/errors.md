@@ -1,7 +1,6 @@
 ---
 title: 错误
 description: ngh2 中的异常和 HTTP/2 错误码。
-source_commit: 96c18ac
 ---
 
 # 错误

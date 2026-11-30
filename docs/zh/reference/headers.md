@@ -1,7 +1,6 @@
 ---
 title: 标头与优先级
 description: 标头字段输入、永不索引字段和 RFC 9218 优先级参数。
-source_commit: 96c18ac
 ---
 
 # 标头与优先级

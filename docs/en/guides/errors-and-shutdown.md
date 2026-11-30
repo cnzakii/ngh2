@@ -15,7 +15,7 @@ that stream's events.
 | Situation | What you get | What still works |
 | --- | --- | --- |
 | an argument or operation is rejected before it is queued | an exception such as `TypeError`, `ValueError` or an `NGH2Error` subclass | the connection, unless the exception says otherwise |
-| peer input cannot be processed safely, or exceeds a configured limit | `ConnectionProtocolError` or `DenialOfServiceError` from `receive_data()` | nothing: the connection has failed; close its transport |
+| peer input cannot be processed safely, or exceeds a limit that fails the connection | `ConnectionProtocolError` or `DenialOfServiceError` from `receive_data()` | nothing: the connection has failed; close its transport |
 | a connection-level protocol error ends in a final GOAWAY | `ConnectionClosed` once output is produced | nothing: write the final output, then close the transport |
 | one stream cannot take an operation | `StreamStateError` or a subclass | other streams and the connection |
 | the peer resets one stream | `StreamReset`, then `StreamClosed` | other streams and the connection |
@@ -37,9 +37,9 @@ by the peer:
 | `NGH2Error` | base class of ngh2's errors | catch it only where one fallback serves every case |
 | `ConnectionStateError` | the call came too early, too late, for the wrong role, or after the connection failed | fix the order of calls; after a fatal receive error, close the transport and discard the object |
 | `ConnectionClosingError` | GOAWAY or shutdown forbids a new request | send it on a new connection |
-| `NoAvailableStreamIDError` | no local stream ID is left | let the connection drain and open a new one |
+| `NoAvailableStreamIDError` | no stream ID is left for a push promise; a request gets `ConnectionClosingError` instead | let the connection drain and open a new one |
 | `StreamStateError` | the call does not fit the stream's message state | fix or fail that stream; others carry on |
-| `StreamUnavailableError` | the stream no longer exists or cannot take the call | stop work for that stream and release its state |
+| `StreamUnavailableError` | the stream no longer exists or cannot take the call, or its request or push promise is still queued | for a closed stream, stop its work and release its state; a queued stream opens once `data_to_send()` sends its headers |
 | `PushDisabledError` | the peer's settings invalidated an accepted push promise | drop the promised stream; its parent carries on |
 | `ProtocolError` | base class of HTTP/2 rule violations | inspect the subclass |
 | `ConnectionProtocolError` | peer input broke HTTP/2 at connection scope | close the failed connection |
@@ -65,8 +65,14 @@ config = ngh2.Configuration(
 connection = ngh2.Connection(ngh2.Role.SERVER, config)
 ```
 
-Set the limits from the traffic the endpoint expects. Exceeding a limit on
-received data raises `DenialOfServiceError` and fails the connection.
+Set the limits from the traffic the endpoint expects. Exceeding a limit
+ends the connection in one of three ways:
+
+| Limit | Result |
+| --- | --- |
+| decoded header size or count, CONTINUATION frames, pending acknowledgements | `DenialOfServiceError` from `receive_data()`; the connection has failed |
+| SETTINGS entries, rate of RST_STREAM or suspicious frames | `ConnectionClosed` with `ENHANCE_YOUR_CALM` or `INTERNAL_ERROR` after GOAWAY is written |
+| reserved push streams | the excess promised stream is reset with `CANCEL`; the connection carries on |
 
 ## Reset one stream
 
@@ -81,6 +87,10 @@ connection.reset_stream(stream_id, ngh2.ErrorCode.CANCEL)
 
 The peer receives `StreamReset`; both sides then receive `StreamClosed`.
 Header sections, body and trailers still queued for the stream are discarded.
+Write the output of `data_to_send()` before the next `receive_data()`: until
+RST_STREAM is sent, libnghttp2 still counts the stream against
+`MAX_CONCURRENT_STREAMS`, and a peer that ended the stream and opened another
+in the meantime fails the connection with `PROTOCOL_ERROR`.
 
 A server that has queued a complete response but does not need the rest of
 the request body can stop the body without discarding the response:

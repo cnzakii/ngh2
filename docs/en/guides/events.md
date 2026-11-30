@@ -52,8 +52,10 @@ match event:
 | `StreamClosed` | the stream ended | publish its result or failure and release its state, exactly once |
 
 `end_stream` on request, response and data events describes the peer's
-sending direction. `StreamClosed` is the event that ends a stream, however it
-ends. Read its fields together:
+sending direction. `StreamClosed` is the last event of a stream, however the
+stream ends, unless the connection ends first: then `ConnectionClosed` ends
+every stream still open, with no `StreamClosed` for each. Read its fields
+together:
 
 ```python
 if isinstance(event, ngh2.StreamClosed):

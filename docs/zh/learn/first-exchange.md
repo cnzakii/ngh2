@@ -1,7 +1,6 @@
 ---
 title: 第一次交换
 description: 安装 ngh2，然后在内存中运行一个 HTTP/2 客户端和服务器，完成一次请求与响应的交换。
-source_commit: 96c18ac
 ---
 
 # 完成第一次 HTTP/2 交换
@@ -87,7 +86,7 @@ client received 200 with b'Hello over HTTP/2\n'
 --8<-- "examples/python/first_round_trip.py:request"
 ```
 
-`send_request()` 接收由 `(name, value)` 字节对组成的标头字段。请求以伪标头字段 `:method`、`:scheme`、`:authority` 和 `:path` 开头，它们必须排在所有普通字段之前（[RFC 9113 第 8.3.1 节](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)）。`end_stream=True` 表示后面没有主体。
+`send_request()` 接收由 `(name, value)` 字节对组成的标头字段。请求以伪标头字段 `:method`、`:scheme`、`:authority` 和 `:path` 开头，它们排在所有普通字段之前（[RFC 9113 第 8.3.1 节](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)）。`end_stream=True` 表示后面没有主体。
 
 这次调用会打开一个新流并返回它的 ID。客户端的流使用奇数 ID，从 1 开始（[RFC 9113 第 5.1.1 节](https://www.rfc-editor.org/rfc/rfc9113#section-5.1.1)）。把请求放入队列时还不会发送任何内容：这些字节要等到 `transfer()` 中下一次调用 `data_to_send()` 时才会发出。
 

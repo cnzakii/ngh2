@@ -22,13 +22,11 @@ cdef class Event:
     __match_args__ = ()
 
     def __repr__(self):
-        """Return a representation containing the public event fields."""
-        names = type(self).__match_args__
-        fields = ", ".join(
-            f"{name}={getattr(self, name)!r}"
-            for name in names
-        )
-        return f"{type(self).__name__}({fields})"
+        cdef list fields = []
+
+        for name in type(self).__match_args__:
+            fields.append(f"{name}={getattr(self, name)!r}")
+        return f"{type(self).__name__}({', '.join(fields)})"
 
 
 cdef class RequestReceived(Event):

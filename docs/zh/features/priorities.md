@@ -1,7 +1,6 @@
 ---
 title: 优先级
 description: 协商 RFC 9218 可扩展优先级，接收 PRIORITY_UPDATE，并应用服务器调度。
-source_commit: 96c18ac
 ---
 
 # 应用 RFC 9218 优先级

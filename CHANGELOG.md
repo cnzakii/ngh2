@@ -10,6 +10,32 @@ User-visible changes to ngh2 are recorded here.
   Pylance show them on hover and completion. `help()` on the compiled
   classes and functions shows their signatures only.
 
+### Fixed
+
+- A RST_STREAM or PRIORITY_UPDATE that arrives after its stream has closed no
+  longer publishes `StreamReset` or `PriorityUpdateReceived` after
+  `StreamClosed`. A PRIORITY_UPDATE for a stream the client has not opened yet
+  publishes no event either; libnghttp2 still applies it when the stream opens.
+- `send_request()` and `send_push_promise()` raise `ConnectionStateError`, and
+  `can_send_request` is `False`, while 5,000 frames are waiting to be sent.
+  Previously the next `receive_data()` failed the whole connection with
+  `DenialOfServiceError` once this side had queued more than 5,000 frames.
+- A stream call on a request or push promise whose headers are still queued
+  raises `StreamUnavailableError` saying so, instead of saying that the stream
+  does not exist.
+- A push promise that cannot be sent because its parent stream or the
+  connection closed first now closes the promised stream with
+  `local_error` set to `StreamUnavailableError` or `ConnectionClosingError`,
+  instead of `None`.
+- `send_priority_update()` checks that `field_value` is bytes before checking
+  the peer's settings, so a `str` raises `TypeError` instead of returning
+  `False`.
+- The documentation now matches the library where they disagreed: which
+  limits raise `DenialOfServiceError` and which close the connection with
+  GOAWAY, that `ConnectionClosed` ends every stream still open, and the
+  exceptions listed for `consume_received_data()`, `initiate_upgrade()`,
+  `send_request()` and the stream methods' `stream_id` range.
+
 ## [0.6.0] - 2026-11-23
 
 ### Changed

@@ -23,7 +23,7 @@ class StreamUnavailableError(StreamStateError):
 
 
 class PushDisabledError(StreamStateError):
-    """Raised when the peer does not permit server push."""
+    """Reported as ``StreamClosed.local_error`` when the peer disabled push."""
 
 
 class ProtocolError(NGH2Error):
@@ -35,7 +35,7 @@ class ConnectionProtocolError(ProtocolError):
 
 
 class StreamProtocolError(ProtocolError):
-    """Raised when a protocol violation affects one stream."""
+    """Reported as ``StreamClosed.local_error`` when a sent frame broke a rule."""
 
 
 class DenialOfServiceError(ConnectionProtocolError):

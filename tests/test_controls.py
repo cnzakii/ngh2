@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from enum import Enum
 from typing import cast
 
@@ -29,6 +30,8 @@ from ngh2 import (
     pack_settings_payload,
 )
 
+Connect = Callable[..., tuple[Connection, Connection]]
+
 
 class FieldBytes(bytes):
     def __len__(self):
@@ -50,20 +53,6 @@ class FieldEnum(bytes, Enum):
     SHORT = b"short"
     DEBUG = b"done"
     SETTINGS = b"\x00\x03\x00\x00\x00\x0a"
-
-
-def handshake() -> tuple[Connection, Connection]:
-    client = Connection(Role.CLIENT)
-    server = Connection(Role.SERVER)
-    client.initiate_connection({Setting.MAX_CONCURRENT_STREAMS: 10})
-    server.initiate_connection()
-    server.receive_data(client.data_to_send())
-    client.receive_data(server.data_to_send())
-    server.receive_data(client.data_to_send())
-    client.receive_data(server.data_to_send())
-    client.events()
-    server.events()
-    return client, server
 
 
 class TestControlFrames:
@@ -129,6 +118,29 @@ class TestControlFrames:
         assert any(isinstance(event, ResponseReceived) for event in events)
         assert any(isinstance(event, StreamClosed) for event in events)
 
+    @pytest.mark.parametrize("head_request", [False, True])
+    def test_h2c_upgrade_of_a_head_request_accepts_a_bodiless_length(
+        self, head_request: bool
+    ):
+        client = Connection(Role.CLIENT)
+        server = Connection(Role.SERVER)
+        client.initiate_upgrade(b"", head_request=head_request)
+        server.initiate_upgrade(b"", head_request=head_request)
+        server.receive_data(client.data_to_send())
+        client.receive_data(server.data_to_send())
+        client.events()
+        server.events()
+
+        # RFC 9110 section 8.6: a response to HEAD has a length but no content.
+        response = [(b":status", b"200"), (b"content-length", b"10")]
+        server.send_response(1, response, end_stream=True)
+        client.receive_data(server.data_to_send())
+        client.data_to_send()
+
+        closed = next(e for e in client.events() if isinstance(e, StreamClosed))
+        expected = ErrorCode.NO_ERROR if head_request else ErrorCode.PROTOCOL_ERROR
+        assert closed.error_code == expected
+
     def test_h2c_upgrade_preserves_callback_errors(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -160,8 +172,8 @@ class TestControlFrames:
         )
 
     @pytest.mark.parametrize("byte_type", [bytes, FieldBytes, FieldEnum])
-    def test_settings_ping_reset_and_goaway_events(self, byte_type):
-        client, server = handshake()
+    def test_settings_ping_reset_and_goaway_events(self, connected: Connect, byte_type):
+        client, server = connected()
 
         client.update_settings({Setting.MAX_FRAME_SIZE: 32_768})
         client.send_ping(byte_type(b"12345678"))
@@ -224,8 +236,8 @@ class TestControlFrames:
         with pytest.raises(TypeError):
             mutable[Setting.MAX_FRAME_SIZE] = 16_384
 
-    def test_query_surface_exposes_native_state(self):
-        client, server = handshake()
+    def test_query_surface_exposes_native_state(self, connected: Connect):
+        client, server = connected()
         stream_id = client.send_request(
             [
                 (b":method", b"GET"),
@@ -251,8 +263,10 @@ class TestControlFrames:
         with pytest.raises(StreamUnavailableError):
             client.local_window_size(99)
 
-    def test_set_local_window_size_updates_connection_and_stream_capacity(self):
-        client, server = handshake()
+    def test_set_local_window_size_updates_connection_and_stream_capacity(
+        self, connected: Connect
+    ):
+        client, server = connected()
         stream_id = client.send_request(
             [
                 (b":method", b"POST"),
@@ -373,8 +387,9 @@ class TestControlFrames:
 
     def test_push_requires_a_client_initiated_parent_without_consuming_an_id(
         self,
+        connected: Connect,
     ) -> None:
-        client, server = handshake()
+        client, server = connected()
         headers = [
             (b":method", b"GET"),
             (b":scheme", b"https"),
@@ -408,8 +423,10 @@ class TestControlFrames:
             for event in closed
         )
 
-    def test_push_promise_rejects_an_unknown_associated_stream(self):
-        _, server = handshake()
+    def test_push_promise_rejects_an_unknown_associated_stream(
+        self, connected: Connect
+    ):
+        _, server = connected()
         next_stream_id = server.next_stream_id
 
         with pytest.raises(StreamUnavailableError):
@@ -425,8 +442,10 @@ class TestControlFrames:
         assert server.next_stream_id == next_stream_id
 
     @pytest.mark.parametrize("byte_type", [bytes, FieldBytes, FieldEnum])
-    def test_builtin_extension_frames_are_exposed_as_events(self, byte_type):
-        client, server = handshake()
+    def test_builtin_extension_frames_are_exposed_as_events(
+        self, connected: Connect, byte_type
+    ):
+        client, server = connected()
 
         server.send_alt_svc(
             byte_type(b'h3=":443"'), origin=byte_type(b"https://example.test")
@@ -447,8 +466,10 @@ class TestControlFrames:
         with pytest.raises(TypeError):
             server.send_origins(cast(list[bytes], [3]))
 
-    def test_role_specific_operations_reject_the_wrong_endpoint(self):
-        client, server = handshake()
+    def test_role_specific_operations_reject_the_wrong_endpoint(
+        self, connected: Connect
+    ):
+        client, server = connected()
 
         with pytest.raises(ConnectionStateError, match="server cannot send requests"):
             server.send_request([])
@@ -471,8 +492,8 @@ class TestControlFrames:
         with pytest.raises(ConnectionStateError, match="ORIGIN"):
             client.send_origins([])
 
-    def test_extensible_priority_reports_disabled_state(self):
-        client, server = handshake()
+    def test_extensible_priority_reports_disabled_state(self, connected: Connect):
+        client, server = connected()
 
         assert not client.send_priority_update(1, b"u=1")
         assert not server.set_stream_priority(1, Priority())
@@ -481,8 +502,8 @@ class TestControlFrames:
             server.set_stream_priority(1, cast(Priority, object()))
 
     @pytest.mark.parametrize("byte_type", [bytes, FieldBytes, FieldEnum])
-    def test_alt_svc_rejects_inconsistent_scope(self, byte_type):
-        _, server = handshake()
+    def test_alt_svc_rejects_inconsistent_scope(self, connected: Connect, byte_type):
+        _, server = connected()
 
         with pytest.raises(ValueError):
             server.send_alt_svc(byte_type(b'h3=":443"'), origin=byte_type(b""))
@@ -493,14 +514,14 @@ class TestControlFrames:
                 origin=byte_type(b"https://example.test"),
             )
 
-    def test_origin_payload_must_fit_one_frame(self):
-        _, server = handshake()
+    def test_origin_payload_must_fit_one_frame(self, connected: Connect):
+        _, server = connected()
 
         with pytest.raises(ValueError):
             server.send_origins([b"x" * (1 << 16)])
 
-    def test_delayed_frame_failure_is_an_event(self):
-        client, server = handshake()
+    def test_delayed_frame_failure_is_an_event(self, connected: Connect):
+        client, server = connected()
         client.update_settings({Setting.ENABLE_PUSH: 0})
         server.receive_data(client.data_to_send())
         client.receive_data(server.data_to_send())
@@ -535,6 +556,29 @@ class TestControlFrames:
         assert closed.stream_id == promised_stream_id
         assert closed.error_code == ErrorCode.INTERNAL_ERROR
         assert isinstance(closed.local_error, PushDisabledError)
+
+    def test_push_promise_after_its_parent_closed_reports_the_cause(
+        self, connected: Connect
+    ):
+        client, server = connected()
+        request = [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"example.test"),
+            (b":path", b"/"),
+        ]
+        stream_id = client.send_request(request, end_stream=True)
+        server.receive_data(client.data_to_send())
+        server.events()
+        promised_stream_id = server.send_push_promise(stream_id, request)
+
+        client.reset_stream(stream_id)
+        server.receive_data(client.data_to_send())
+        server.data_to_send()
+
+        closed = [item for item in server.events() if isinstance(item, StreamClosed)]
+        assert closed[-1].stream_id == promised_stream_id
+        assert isinstance(closed[-1].local_error, StreamUnavailableError)
 
     @pytest.mark.parametrize("byte_type", [bytes, FieldBytes, FieldEnum])
     def test_extensible_priority_round_trip(self, byte_type):
@@ -578,6 +622,43 @@ class TestControlFrames:
         assert server.get_stream_priority(stream_id) == Priority(3, True)
         with pytest.raises(ValueError, match=r"priority\.urgency is out of range"):
             server.set_stream_priority(stream_id, Priority(-1))
+
+    def test_priority_update_validates_its_field_when_the_peer_disabled_it(
+        self, connected: Connect
+    ):
+        client, _ = connected()
+
+        assert client.send_priority_update(1, b"u=1") is False
+        with pytest.raises(TypeError, match="field_value must be bytes"):
+            client.send_priority_update(1, cast(bytes, "u=1"))
+
+    def test_priority_update_for_a_stream_not_open_publishes_no_event(
+        self, connected: Connect
+    ):
+        client, server = connected({Setting.NO_RFC7540_PRIORITIES: 1})
+        request = [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"example.test"),
+            (b":path", b"/"),
+        ]
+        closed = client.send_request(request, end_stream=True)
+        server.receive_data(client.data_to_send())
+        server.send_response(closed, [(b":status", b"204")], end_stream=True)
+        server.data_to_send()
+        server.events()
+        idle = client.next_stream_id
+
+        for stream_id in (closed, idle):
+            payload = stream_id.to_bytes(4, "big") + b"u=1, i"
+            server.receive_data(b"\x00\x00\x0a\x10\x00\x00\x00\x00\x00" + payload)
+            assert server.events() == []
+
+        # The update for the idle stream applies once that stream opens.
+        assert client.send_request(request, end_stream=True) == idle
+        server.receive_data(client.data_to_send())
+        server.events()
+        assert server.get_stream_priority(idle) == Priority(1, True)
 
     def test_extensible_priority_before_settings_acknowledgement(self):
         client = Connection(Role.CLIENT)

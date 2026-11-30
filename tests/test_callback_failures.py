@@ -29,20 +29,6 @@ def assert_connection_failed(connection: Connection) -> None:
         connection.send_ping()
 
 
-@pytest.fixture
-def pending_upload(
-    handshake: Callable[[Connection, Connection], None],
-) -> tuple[Connection, Connection, int]:
-    client = Connection(Role.CLIENT)
-    server = Connection(Role.SERVER)
-    handshake(client, server)
-    stream_id = client.send_request(REQUEST_HEADERS)
-    server.receive_data(client.data_to_send())
-    server.events()
-    client.send_data(stream_id, b"still queued")
-    return client, server, stream_id
-
-
 def test_received_event_allocation_failure_invalidates_connection(
     pending_upload: tuple[Connection, Connection, int],
     monkeypatch: pytest.MonkeyPatch,

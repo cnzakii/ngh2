@@ -1,7 +1,6 @@
 ---
 title: 驱动 asyncio 客户端
 description: 借助 asyncio 流 API 把客户端 Connection 连接到 HTTPS 服务器，通过 ALPN 协商 h2，并驱动“读取、事件、写入”循环。
-source_commit: 96c18ac
 ---
 
 # 驱动 asyncio 客户端
