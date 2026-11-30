@@ -2,7 +2,7 @@
 
 User-visible changes to ngh2 are recorded here.
 
-## [Unreleased]
+## [0.6.1] - 2026-11-30
 
 ### Changed
 
