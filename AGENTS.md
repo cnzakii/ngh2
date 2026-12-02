@@ -1,8 +1,8 @@
 # ngh2 Repository Guidance
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first: its setup, checks, code
-conventions and test rules apply to every change. This file adds what an
-agent needs beyond them.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first: its setup, checks, and code
+and test rules apply to every change. This file adds what an agent needs
+beyond them.
 
 ## Product Boundary
 
@@ -58,6 +58,10 @@ agent needs beyond them.
 - A Python contract changes in its runtime code, exports, stub, tests and
   changelog together.
 - Fixtures live in `conftest.py`; tests never import from each other.
+- Name a test as its claim, and assert the whole observable result, with
+  `pytest.raises(..., match=...)` on the part of an error the caller relies
+  on. Allocation-failure tests fail one allocation at a time with
+  `_testcapi.set_nomemory()` in isolated, untraced subprocesses.
 - Verify platform-specific behavior on that platform. For a fix, break the
   code once by hand and confirm a test fails.
 - Iterate with focused tests, such as
