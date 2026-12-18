@@ -52,6 +52,9 @@ uv run --locked pytest -m "not h2spec"
 uv build
 ```
 
+Ruff and ty do not read Cython: cython-lint checks it, and `uv run` rebuilds
+the extension when a Cython or C source changes, so the tests run it.
+
 The [h2spec](https://github.com/summerwind/h2spec) suite runs when the
 `h2spec` executable is installed; its expected failures are listed in
 `tests/test_interop_h2spec.py`:
@@ -76,32 +79,75 @@ never below 90. The pull request that raises the total raises the floor to
 match, and the floor is never lowered. Codecov fails a pull request that
 lowers the total by more than one point.
 
-## Code and tests
+## Design
 
-- Back protocol and libnghttp2 claims with RFCs, the nghttp2 documentation or
-  pinned source, and cite them in the pull request; hyper-h2 is observed
-  practice, not authority. Follow the trade-offs libnghttp2 makes
-  deliberately. Where it misses an RFC rule, do not work around it: record a
-  strict expected failure in `tests/test_upstream.py` and in the table in
-  `tests/interop/README.md`.
+- ngh2 is a Sans-I/O HTTP/2 library for Python (RFC 9113, 7541, 9218, 8441,
+  7838, 8336): a Cython binding over the vendored libnghttp2 source.
+- libnghttp2 owns HTTP/2 connection and stream state, framing, HPACK, flow
+  control, scheduling and protocol validation. Do not reimplement native
+  behavior in the binding without a demonstrated need.
+- The binding owns the Python objects, event and error translation, buffer
+  lifetimes, configuration mapping, type stubs and packaging.
+- Sockets, TLS, async runtimes, HTTP clients and servers, connection pools,
+  routing, retries and application timeouts stay outside: callers pass
+  received bytes in, and send what comes out.
 - libnghttp2 validates bytes from the network. The binding validates protocol
   ranges, ownership and C conversions where values enter from the caller, and
-  trusts them inside. Callback pointers and borrowed native buffers live only
-  for the callback unless upstream guarantees more; comment ownership where it
-  is not obvious.
-- Public names and docstrings follow Python conventions and describe HTTP/2
-  behavior, not binding mechanics; protocol activity is reported as events
-  from `Connection.events()`, not callbacks. Ruff, ty and cython-lint check
-  the code through the pre-commit hooks. Keep public exports, type stubs,
-  documentation and native behavior in step.
-- A test states one claim about a contract (a docstring, an RFC requirement,
-  a lifecycle promise or an actionable error) and fails on a plausible wrong
-  implementation. Test that the binding wires libnghttp2 correctly, not its
-  internals; use hyper-h2 or h2spec interoperability for bytes on the wire.
-  Warnings are errors. Never add guards or fallbacks to `src` so that a test
-  can pass an impossible input.
+  trusts them inside.
+- Public API grows only for a caller who needs it. Public names and
+  docstrings follow Python conventions and describe HTTP/2 behavior, not
+  binding mechanics; protocol activity is reported as events from
+  `Connection.events()`, not callbacks.
+- An error surfaces on the object the caller holds, so the caller knows what
+  failed.
+- Share a conversion or helper rather than copying it; two copies of one rule
+  drift apart.
+- Platform-specific code builds and runs only where it is implemented, is
+  verified on that platform, and its tests skip elsewhere with a stated
+  reason.
 - Add a dependency only for a current need. Before 1.0, a wrong design is
   replaced, not kept beside its replacement.
+
+## Native code
+
+- Callbacks from libnghttp2 never raise: they store the exception and return
+  an error code, and the binding raises it once control is back with the
+  caller.
+- A pointer from native code is valid only as long as its API documents;
+  callback pointers and borrowed buffers live only for the callback unless
+  upstream guarantees more. Copy what must outlive that, and comment
+  ownership where it is not obvious. Data handed to libnghttp2 stays alive
+  until libnghttp2 is done with it.
+- Build lists in Cython with loops, not comprehensions: Cython 3.3 releases a
+  comprehension's item twice when appending it fails
+  ([cython#8162](https://github.com/cython/cython/issues/8162)). A generator
+  passed to `str.join()` compiles to one too.
+- Vendored libraries are pinned upstream releases, never edited in place.
+
+## Specifications
+
+Back protocol and libnghttp2 claims with RFCs, the nghttp2 documentation or
+pinned source, and cite them in the pull request; hyper-h2 is observed
+practice, evidence about trade-offs rather than authority. Follow the
+trade-offs libnghttp2 makes deliberately. Where it misses an RFC rule, do not
+work around it: record a strict expected failure in `tests/test_upstream.py`
+and in the table in `tests/interop/README.md`.
+
+## Tests
+
+- A test states one claim about a contract (a docstring, an RFC requirement,
+  a lifecycle promise or an actionable error) and fails on a plausible wrong
+  implementation. Name it as its claim, assert the whole observable result,
+  and use `pytest.raises(..., match=...)` on the part of an error the caller
+  relies on. For a fix, break the code once by hand and confirm a test fails.
+- Test that the binding wires libnghttp2 correctly, not its internals; use
+  hyper-h2 or h2spec interoperability for bytes on the wire.
+- Fixtures live in `conftest.py`; tests never import from each other.
+  Warnings are errors.
+- Allocation-failure tests fail one allocation at a time with
+  `_testcapi.set_nomemory()` in isolated, untraced subprocesses.
+- Never add guards or fallbacks to `src` so that a test can pass an
+  impossible input.
 
 ## Documentation
 
@@ -124,7 +170,8 @@ with `--8<--` snippets; do not keep copies. Examples are standalone, commented
 programs, and `tests/test_examples.py` runs the deterministic ones and
 compares their output exactly. Read the Docs builds pull request previews with
 strict validation, `latest` from `main`, `stable` from the newest release and
-a version for each release tag.
+a version for each release tag. `.readthedocs.yaml` configures those builds
+and is the only publishing path for the documentation; do not add another.
 
 ## Benchmarks
 
@@ -151,50 +198,20 @@ pyperf's warnings before publishing. `--quick`, `--stack` and `--only` give
 fast, partial runs; `--readme` refuses a partial run. The recorded
 environment never includes host or user names or paths.
 
-Refresh the results for each release, and include before and after
-measurements in a pull request that claims a performance change.
+Include before and after measurements in a pull request that claims a
+performance change.
 
 ## Pull requests
 
-A pull request does one thing, fills in the pull request template, and
-includes:
+A pull request does one thing and fills in the pull request template. A
+contract changes in one pull request: its runtime code, exports, type stubs
+and docstrings, tests, documentation (with translations updated or marked as
+lagging as the translation guide asks), and an entry under `## [Unreleased]`
+in CHANGELOG.md (add the heading if it is missing) for anything a user would
+notice, a line or two each.
 
-- tests for the change;
-- updated docstrings, type stubs and documentation, with translations updated
-  or marked as lagging as the translation guide asks;
-- an entry under `## [Unreleased]` in CHANGELOG.md (add the heading if it is
-  missing) for anything a user would notice.
-
-It is merged once CI passes and a maintainer approves it. By contributing, you
-agree that your contribution is licensed under the project's
-[MIT License](https://github.com/cnzakii/ngh2/blob/main/LICENSE).
-
-## Releases
-
-Maintainers release from `main` as `X.Y.Z`: `X` for incompatible changes
-after 1.0, `Y` for new functionality (and, before 1.0, intentional
-incompatible changes), `Z` for fixes to bugs, security issues, packaging or
-published artifacts. Documentation, tests, CI and tooling changes do not by
-themselves trigger a release.
-
-A release pull request updates `src/ngh2/_version.py` and turns
-`## [Unreleased]` into a dated CHANGELOG section written for users, which
-records the vendored libnghttp2 version. That section opens the GitHub release
-notes, and `python3 .github/scripts/release_notes.py X.Y.Z` prints them as
-they will appear. Release pull requests build and test every wheel and the
-sdist without publishing. Once the required checks pass and no
-release-blocking issue is known, tag the merge commit:
-
-```console
-git tag -a vX.Y.Z -m "vX.Y.Z"
-git push origin vX.Y.Z
-```
-
-The tag publishes the wheels and sdist to PyPI through Trusted Publishing and
-creates the GitHub release; it stops before publishing if the CHANGELOG
-section is missing. PyPI files are immutable: fix a broken release with a new
-version. Afterwards, verify the PyPI files and installation, the GitHub
-release, and the `stable` documentation on Read the Docs.
-
-Wheels are built for 64-bit CPython on Linux (manylinux and musllinux), macOS
-and Windows, each on x86_64 and Arm64; 32-bit wheels are not built.
+It is merged once CI passes and a maintainer approves it. Releases are
+described in
+[RELEASING.md](https://github.com/cnzakii/ngh2/blob/main/RELEASING.md). By
+contributing, you agree that your contribution is licensed under the
+project's [MIT License](https://github.com/cnzakii/ngh2/blob/main/LICENSE).

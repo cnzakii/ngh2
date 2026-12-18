@@ -201,8 +201,8 @@ are the other Sans-I/O protocol libraries for Python in this family.
 
 ## Contributing
 
-See [CONTRIBUTING.md][contributing-guide] for development, testing, and release
-guidance.
+See [CONTRIBUTING.md][contributing-guide] for development and testing, and
+[RELEASING.md][releasing-guide] for releases.
 
 ## License
 
@@ -211,3 +211,4 @@ license; both license texts are included in every distribution.
 
 [benchmark-script]: https://github.com/cnzakii/ngh2/blob/main/benchmarks/compare.py
 [contributing-guide]: https://github.com/cnzakii/ngh2/blob/main/CONTRIBUTING.md
+[releasing-guide]: https://github.com/cnzakii/ngh2/blob/main/RELEASING.md
