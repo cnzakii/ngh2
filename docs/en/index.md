@@ -76,12 +76,12 @@ work.
 
 <div class="nq-cards" markdown>
 <div class="nq-card" markdown>
-<span class="nq-stat">14–30×</span>
+<span class="nq-stat">13–30×</span>
 
 ### Fast
 
 Connection setup, bulk transfer and requests run
-[14–30× faster](https://github.com/cnzakii/ngh2#performance) than with
+[13–30× faster](https://github.com/cnzakii/ngh2#performance) than with
 the pure-Python [h2](https://h2.readthedocs.io/).
 </div>
 <div class="nq-card" markdown>

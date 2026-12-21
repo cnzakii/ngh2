@@ -74,11 +74,11 @@ ngh2 把收到的字节转换为事件，把你的调用转换为待发送的字
 
 <div class="nq-cards" markdown>
 <div class="nq-card" markdown>
-<span class="nq-stat">14–30×</span>
+<span class="nq-stat">13–30×</span>
 
 ### 高性能 {#fast}
 
-建立连接、大块数据传输和请求处理的速度是纯 Python 实现 [h2](https://h2.readthedocs.io/) 的 [14 倍～30 倍](https://github.com/cnzakii/ngh2#performance)。
+建立连接、大块数据传输和请求处理的速度是纯 Python 实现 [h2](https://h2.readthedocs.io/) 的 [13 倍～30 倍](https://github.com/cnzakii/ngh2#performance)。
 </div>
 <div class="nq-card" markdown>
 <span class="nq-stat">nghttp2</span>
