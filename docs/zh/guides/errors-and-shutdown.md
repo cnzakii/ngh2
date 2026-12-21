@@ -63,6 +63,8 @@ connection = ngh2.Connection(ngh2.Role.SERVER, config)
 | SETTINGS 条目、RST_STREAM 或可疑帧的速率 | 写出 GOAWAY 后得到 `ConnectionClosed`，错误码为 `ENHANCE_YOUR_CALM` 或 `INTERNAL_ERROR` |
 | 预留的推送流 | 超出的承诺流以 `CANCEL` 重置，连接继续工作 |
 
+端点发送的 `MAX_HEADER_LIST_SIZE` 设置按流生效：收到的标头列表超过该值时，该流以 `PROTOCOL_ERROR` 重置，连接继续工作。
+
 ## 重置单个流 {#reset-one-stream}
 
 `ErrorCode` 包含 RST_STREAM 帧和 GOAWAY 帧携带的错误码（[RFC 9113 第 7 节](https://www.rfc-editor.org/rfc/rfc9113#section-7)）。事件把已知的错误码报告为 `ErrorCode` 成员，把扩展错误码报告为普通整数。要取消一个请求而不关闭连接：
@@ -71,7 +73,7 @@ connection = ngh2.Connection(ngh2.Role.SERVER, config)
 connection.reset_stream(stream_id, ngh2.ErrorCode.CANCEL)
 ```
 
-对端收到 `StreamReset`，随后双方都收到 `StreamClosed`。该流仍在队列中的标头节、主体和尾部字段（trailer）都会被丢弃。在下一次 `receive_data()` 之前，先写出 `data_to_send()` 的输出：RST_STREAM 发出之前，libnghttp2 仍把该流计入 `MAX_CONCURRENT_STREAMS`，如果对端在此期间结束了该流并打开另一个流，连接会以 `PROTOCOL_ERROR` 失败。
+对端收到 `StreamReset`，随后双方都收到 `StreamClosed`。该流仍在队列中的标头节、主体和尾部字段（trailer）都会被丢弃。
 
 服务器如果已经把完整的响应放入队列，又不需要请求主体的剩余部分，可以停止接收主体，同时保留响应：
 
