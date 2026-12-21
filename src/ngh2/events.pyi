@@ -333,9 +333,8 @@ class OriginReceived(Event):
 class PriorityUpdateReceived(Event):
     """An RFC 9218 priority field value was received for an open stream.
 
-    An update for a closed stream publishes no event. An update for a stream
-    the client has not opened yet publishes none either; it applies once the
-    stream opens.
+    An update for a closed stream, or for one the client has not opened yet,
+    publishes no event and is discarded.
 
     Attributes:
         prioritized_stream_id: Stream targeted by the update.

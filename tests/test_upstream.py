@@ -1,8 +1,9 @@
-"""HTTP/2 rules the pinned libnghttp2 v1.71.0 does not follow.
+"""HTTP/2 rules that libnghttp2 has broken.
 
 ngh2 leaves these to libnghttp2 rather than working around them. Each test
-asserts the RFC behavior and is a strict expected failure, so a dependency
-update that fixes one fails here until its marker is removed.
+asserts the RFC behavior. A rule the pinned v1.72.0 still breaks is a strict
+expected failure, so a dependency update that fixes it fails here until its
+marker is removed; the unmarked tests keep fixed rules from regressing.
 """
 
 from collections.abc import Callable
@@ -91,7 +92,6 @@ def test_priority_update_for_stream_zero_is_a_connection_error(
     assert closed_with(server) == ErrorCode.PROTOCOL_ERROR
 
 
-@upstream("queued GOAWAY frames can raise last_stream_id; RFC 9113 section 6.8")
 def test_goaway_never_raises_the_last_stream_id(connected: Connect) -> None:
     client, server = connected()
     for _ in range(2):
@@ -133,7 +133,6 @@ def test_origin_flags(connected: Connect, flags: int, processed: bool) -> None:
     assert received is processed
 
 
-@upstream("a stream with an unsent RST_STREAM still counts; RFC 9113 section 5.1.2")
 def test_closed_stream_with_an_unsent_reset_frees_its_concurrency_slot(
     connected: Connect,
 ) -> None:
@@ -152,7 +151,6 @@ def test_closed_stream_with_an_unsent_reset_frees_its_concurrency_slot(
     assert closed_with(server) is None
 
 
-@upstream("one invalid priority parameter discards the field; RFC 9218 section 4")
 @pytest.mark.parametrize(
     ("field_value", "priority"),
     [(b"u=1, i=42", Priority(1)), (b"u=99, i", Priority(3, True))],

@@ -2,6 +2,29 @@
 
 User-visible changes to ngh2 are recorded here.
 
+## [Unreleased]
+
+Built on libnghttp2 1.72.0, up from 1.71.0.
+
+### Changed
+
+- A received header list larger than the `MAX_HEADER_LIST_SIZE` this side
+  sent resets its stream with `PROTOCOL_ERROR` instead of being delivered.
+- A PRIORITY_UPDATE for a stream the client has not opened yet is discarded
+  instead of applying once the stream opens.
+- More wasteful frames, such as padding-only DATA, count toward the limit
+  that closes the connection with `ENHANCE_YOUR_CALM`.
+
+### Fixed
+
+- A later `send_goaway()` no longer raises the last stream ID of a GOAWAY
+  still queued.
+- A stream whose RST_STREAM is still queued no longer counts against
+  `MAX_CONCURRENT_STREAMS`, so a peer that ends it and opens another no
+  longer fails the connection.
+- An invalid parameter in a Priority field value is ignored on its own
+  instead of discarding the whole field.
+
 ## [0.6.1] - 2026-11-30
 
 Built on libnghttp2 1.71.0, as 0.6.0.

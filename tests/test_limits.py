@@ -11,8 +11,10 @@ from ngh2 import (
     ErrorCode,
     RequestReceived,
     Role,
+    Setting,
     StreamClosed,
     StreamProtocolError,
+    StreamReset,
 )
 
 
@@ -201,6 +203,56 @@ class TestResourceLimits:
             match="header list exceeds configured size",
         ):
             server.receive_data(client.data_to_send())
+
+    def test_advertised_header_list_size_resets_an_oversized_request(
+        self, connected: Callable[..., tuple[Connection, Connection]]
+    ):
+        # The pseudo-headers below count 178 octets under RFC 9113 section 6.5.2.
+        client, server = connected({Setting.MAX_HEADER_LIST_SIZE: 200})
+        request = [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"example.test"),
+            (b":path", b"/"),
+        ]
+        oversized = client.send_request([*request, (b"x", b"y")], end_stream=True)
+
+        server.receive_data(client.data_to_send())
+        assert server.events() == []
+        client.receive_data(server.data_to_send())
+        match server.events():
+            case [
+                StreamClosed(
+                    stream_id=closed,
+                    error_code=ErrorCode.PROTOCOL_ERROR,
+                    local_error=None,
+                )
+            ] if closed == oversized:
+                pass
+            case events:
+                pytest.fail(f"unexpected server events: {events}")
+        match client.events():
+            case [
+                StreamReset(stream_id=reset, error_code=ErrorCode.PROTOCOL_ERROR),
+                StreamClosed(
+                    stream_id=closed,
+                    error_code=ErrorCode.PROTOCOL_ERROR,
+                    local_error=None,
+                ),
+            ] if reset == closed == oversized:
+                pass
+            case events:
+                pytest.fail(f"unexpected client events: {events}")
+
+        accepted = client.send_request(request, end_stream=True)
+        server.receive_data(client.data_to_send())
+        match server.events():
+            case [RequestReceived(stream_id=stream_id, headers=headers)] if (
+                stream_id == accepted and headers == tuple(request)
+            ):
+                pass
+            case events:
+                pytest.fail(f"unexpected server events: {events}")
 
     def test_failed_connection_releases_queued_body_data(
         self, handshake: Callable[[Connection, Connection], None]

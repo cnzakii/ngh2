@@ -654,11 +654,12 @@ class TestControlFrames:
             server.receive_data(b"\x00\x00\x0a\x10\x00\x00\x00\x00\x00" + payload)
             assert server.events() == []
 
-        # The update for the idle stream applies once that stream opens.
+        # libnghttp2 discards the update for the idle stream, so it opens at
+        # the default priority.
         assert client.send_request(request, end_stream=True) == idle
         server.receive_data(client.data_to_send())
         server.events()
-        assert server.get_stream_priority(idle) == Priority(1, True)
+        assert server.get_stream_priority(idle) == Priority()
 
     def test_extensible_priority_before_settings_acknowledgement(self):
         client = Connection(Role.CLIENT)

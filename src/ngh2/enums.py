@@ -16,8 +16,9 @@ class Setting(IntEnum):
         INITIAL_WINDOW_SIZE: Initial flow-control window for newly
             created streams.
         MAX_FRAME_SIZE: Largest frame payload the sender accepts.
-        MAX_HEADER_LIST_SIZE: Advisory maximum size of a decoded header
-            list.
+        MAX_HEADER_LIST_SIZE: Maximum size of a decoded header list the
+            sender accepts. A received header list over the value this side
+            sent resets its stream with ``PROTOCOL_ERROR``.
         ENABLE_CONNECT_PROTOCOL: Whether the recipient permits the
             extended CONNECT protocol.
         NO_RFC7540_PRIORITIES: Whether RFC 7540 priority signaling

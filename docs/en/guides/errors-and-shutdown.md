@@ -74,6 +74,10 @@ ends the connection in one of three ways:
 | SETTINGS entries, rate of RST_STREAM or suspicious frames | `ConnectionClosed` with `ENHANCE_YOUR_CALM` or `INTERNAL_ERROR` after GOAWAY is written |
 | reserved push streams | the excess promised stream is reset with `CANCEL`; the connection carries on |
 
+The `MAX_HEADER_LIST_SIZE` setting an endpoint sends is enforced per stream:
+a received header list larger than it resets that stream with
+`PROTOCOL_ERROR`, and the connection carries on.
+
 ## Reset one stream
 
 `ErrorCode` holds the codes carried by RST_STREAM and GOAWAY frames
@@ -87,10 +91,6 @@ connection.reset_stream(stream_id, ngh2.ErrorCode.CANCEL)
 
 The peer receives `StreamReset`; both sides then receive `StreamClosed`.
 Header sections, body and trailers still queued for the stream are discarded.
-Write the output of `data_to_send()` before the next `receive_data()`: until
-RST_STREAM is sent, libnghttp2 still counts the stream against
-`MAX_CONCURRENT_STREAMS`, and a peer that ended the stream and opened another
-in the meantime fails the connection with `PROTOCOL_ERROR`.
 
 A server that has queued a complete response but does not need the rest of
 the request body can stop the body without discarding the response:
