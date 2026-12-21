@@ -28,7 +28,7 @@ calls into bytes to send; your code decides how and when those bytes move.
 ## Why ngh2
 
 - **Fast.** ngh2 sets up connections, moves data, and completes requests
-  14–30× faster than the pure-Python [h2](https://h2.readthedocs.io/). See
+  13–30× faster than the pure-Python [h2](https://h2.readthedocs.io/). See
   [every measured scenario](https://github.com/cnzakii/ngh2#performance).
 - **Proven protocol engine.** Framing, HPACK, flow control, and protocol
   validation come from [libnghttp2](https://nghttp2.org/documentation/), the
@@ -142,25 +142,25 @@ h2 where it names h2.
 
 |  | ngh2 | h2 | ngh2 advantage |
 |---|---:|---:|---:|
-| HTTP/2 | 215,812 | 14,446 | 14.9× |
+| HTTP/2 | 241,377 | 17,680 | 13.7× |
 
 **Bulk transfer, Gbit/s** (higher is better)
 
 |  | ngh2 | h2 | ngh2 advantage |
 |---|---:|---:|---:|
-| download, default window | 75.3 | 5.31 | 14.2× |
-| upload, default window | 89.9 | 5.59 | 16.1× |
-| download, maximum window | 104 | 6.53 | 16.0× |
-| upload, maximum window | 104 | 6.17 | 16.8× |
-| upload, 100 writes of 10 KiB | 91.3 | 4.39 | 20.8× |
+| download, default window | 89.3 | 5.68 | 15.7× |
+| upload, default window | 91.5 | 5.40 | 16.9× |
+| download, maximum window | 107 | 6.48 | 16.5× |
+| upload, maximum window | 107 | 6.65 | 16.1× |
+| upload, 100 writes of 10 KiB | 90.1 | 4.44 | 20.3× |
 
 **Requests per second** (higher is better)
 
 |  | ngh2 | h2 | ngh2 advantage |
 |---|---:|---:|---:|
-| 1 in flight | 358,259 | 13,829 | 25.9× |
-| 100 in flight | 490,104 | 19,185 | 25.5× |
-| 1 in flight, many headers | 183,621 | 5,549 | 33.1× |
+| 1 in flight | 394,898 | 15,447 | 25.6× |
+| 100 in flight | 545,319 | 20,539 | 26.5× |
+| 1 in flight, many headers | 201,713 | 6,162 | 32.7× |
 
 <details>
 <summary>Request latency and memory</summary>
@@ -169,12 +169,12 @@ h2 where it names h2.
 
 |  | ngh2 | h2 | ngh2 advantage |
 |---|---:|---:|---:|
-| P50, 1 in flight | 2.25 | 64.4 | 28.6× |
-| P99, 1 in flight | 2.79 | 72.1 | 25.8× |
-| P50, 100 in flight | 152 | 4,292 | 28.3× |
-| P99, 100 in flight | 163 | 4,936 | 30.3× |
-| P50, 1 in flight, many headers | 4.67 | 164 | 35.1× |
-| P99, 1 in flight, many headers | 5.67 | 278 | 49.0× |
+| P50, 1 in flight | 2.29 | 64.7 | 28.3× |
+| P99, 1 in flight | 2.46 | 72.7 | 29.6× |
+| P50, 100 in flight | 154 | 4,235 | 27.5× |
+| P99, 100 in flight | 167 | 4,896 | 29.3× |
+| P50, 1 in flight, many headers | 4.58 | 162 | 35.4× |
+| P99, 1 in flight, many headers | 4.92 | 273 | 55.5× |
 
 **Memory per idle connection, KiB** (lower is better)
 
@@ -184,7 +184,7 @@ h2 where it names h2.
 
 </details>
 
-_Environment: ngh2 0.6.0 · h2 4.4.1 · CPython 3.13.12 · Apple M4 · Darwin arm64 · 2026-11-29_
+_Environment: ngh2 0.6.2 · h2 4.4.1 · CPython 3.13.12 · Apple M4 · Darwin arm64 · 2026-12-21_
 
 <!-- benchmark:end -->
 

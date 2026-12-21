@@ -2,9 +2,10 @@
 
 User-visible changes to ngh2 are recorded here.
 
-## [Unreleased]
+## [0.6.2] - 2026-12-21
 
-Built on libnghttp2 1.72.0, up from 1.71.0.
+Built on libnghttp2 1.72.0, up from 1.71.0. No API changes; a server that
+sends `MAX_HEADER_LIST_SIZE` should check that it fits the requests it expects.
 
 ### Changed
 
